@@ -111,7 +111,11 @@ Use `--model` and `--effort` with values accepted by the worker CLI. Omit them t
 | `workspace-write` | Authorize changes in the current checkout using the worker's native edit permissions. |
 | `worktree` | Create a branch and Git worktree from HEAD. Uncommitted edits are excluded. Review with `--inspect ID` from the original directory. |
 
-A worker's effective access depends on native file tools, shell restrictions and host approval policies. An automatic reviewer can approve a write outside the checkout. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
+Codex workers set `approval_policy="never"` and select the user as reviewer on every turn, including resumes. This prevents unattended approval of out-of-project patches. Codex may still read outside the checkout, access inherited environment variables and reach loopback services.
+
+AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if AGY reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
+
+A worker's effective access depends on native file tools, shell restrictions and host approval policies. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
 
 Worktrees and branches remain for inspection. Integrate changes deliberately and use Git's normal worktree removal command after preserving the work. No automatic merge or cleanup runs.
 
