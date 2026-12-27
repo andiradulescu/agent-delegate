@@ -10,6 +10,22 @@ Ask Claude Code, Codex or Antigravity to work with the other two. Start in one h
 
 Use Node.js 24.15 or later on macOS and sign in to the CLIs you want to use. The plugin has no npm dependencies. Run these commands from the repository root for each host you use.
 
+### Guided setup
+
+Choose only the hosts you want to delegate from. A worker only needs its native CLI and login. Keep the checkout in place for local marketplace installs.
+
+```sh
+npm run setup -- install codex
+npm run setup -- install claude
+npm run setup -- install agy
+```
+
+After updating the checkout, use `npm run setup -- upgrade codex` or substitute `claude` or `agy`. The command runs the host installer and compares the installed files with this checkout. AGY replaces the entire installed plugin directory. Keep local edits in your source checkout. Claude can load the source directory directly. Start a fresh session after upgrading.
+
+Run `npm run setup -- check codex` to check the enabled version and plugin files without requesting an install. Use `delegate --version` to compare the terminal version. The CLI installs separately.
+
+### Manual setup
+
 **Codex**
 
 ```sh
@@ -184,6 +200,18 @@ Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run cla
 ## Checking the installation
 
 Run `delegate doctor` for all three workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. A reported login does not guarantee model access or quota.
+
+### Troubleshooting
+
+| Symptom | Next check |
+| --- | --- |
+| Delegate tools are missing | Run `npm run setup -- check HOST` with the parent CLI name. Restart the host and review workspace trust for the project. |
+| A worker is signed in but cannot start | Check `delegate result ID` for the native error. Confirm model access and quota with that CLI. |
+| A correction cannot connect | Check for `steering-ready` in the logs and confirm that the original job is still running. Steering uses a separate login. |
+| No parent notification arrives | Use `delegate wait ID` and check the host requirements under [Waking a parent](#waking-a-parent). |
+| The host reports the right version but files differ | Check the marketplace path, upgrade that host from the intended checkout and start a fresh session. |
+
+Run `npm test` for local tests without model calls. The [live checks](conformance/README.md) cover all six parent and worker combinations with `npm run matrix` and probe access separately with `npm run conformance`. Both commands use paid model turns.
 
 ## Following a job
 

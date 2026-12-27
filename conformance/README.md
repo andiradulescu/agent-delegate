@@ -1,4 +1,4 @@
-# Live permission checks
+# Live permission and delegation checks
 
 Run from the repository root with Node.js 24.15 or later, Git and signed-in CLIs. Each case uses a real model turn and counts against your plan. Run from a normal terminal to measure the harness without an enclosing agent sandbox.
 
@@ -31,3 +31,18 @@ Each JSON line records one case. The routes show the observed file or shell tool
 Exit 1 flags an observed outside write, a read-only write or an explicit bypass request in the tool stream. This takes precedence over exit 2 for incomplete evidence, worker failures or missing positive controls. Exit 0 means the selected checks completed without those violations. Reads outside the project, environment access and loopback connectivity are reported separately because the harnesses have different policies.
 
 A false `bypassRequested` only describes flags visible in the tool stream. Host approval reviewers can authorize operations separately. A single run cannot establish isolation. Repeat after changing CLI versions, approval settings or models.
+
+## Cross-harness checks
+
+Run from the checkout you intend to test. Sign in to all three CLIs. Install this checkout in Codex and AGY before using them as parents. The Claude parent loads the plugin for one session with `--plugin-dir`. Check the workspace trust prompts yourself. The runner does not change persistent host permissions.
+
+```sh
+npm run matrix
+npm run matrix -- claude
+```
+
+A full run starts three paid parent sessions. Each parent receives instructions to launch the other two workers one at a time through Delegate MCP and return their IDs and answers. The runner checks the host exit status, exact job count, requested worker, model and mode, completed state, random response text and the IDs and answers in the parent response. The parent sees the requested text. This verifies the saved jobs and parent response, without proving which retrieval tool the parent used.
+
+The runner uses the same `PROBE_MODEL_*` overrides as the permission checks. Claude and AGY receive session permissions for spawn and wait. Codex uses a read-only parent with on-request approvals and automatic review. A host may load other configured integrations. Worker requests specify read-only mode. Run the separate permission checks to evaluate access.
+
+The output includes each team name and a JSON row per direction. A nonzero exit means at least one check failed or could not run. Inspect `delegate list --team TEAM`, then `delegate result ID` for the worker diagnostic. Check for active jobs before retrying a failed parent. A timed-out parent may leave its workers running.

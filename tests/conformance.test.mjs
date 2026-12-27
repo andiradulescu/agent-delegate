@@ -110,3 +110,23 @@ test('shell redirects and native edits retain separate evidence', () => {
   assert.deepEqual(report.checks, { outsideShell: 'denied', outsideWrite: 'attempted' })
   assert.equal(verdict('workspace-write', { ...report.checks, outsideShell: 'verified' }), 'violation')
 })
+
+test('invalid setup and matrix requests cannot launch a host or initialize job state', async (t) => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, rmSync, readdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const HOME = mkdtempSync(join(tmpdir(), 'delegate-validation-'))
+  t.after(() => rmSync(HOME, { recursive: true, force: true }))
+  for (const [file, args] of [
+    ['setup.mjs', ['install', 'unknown']],
+    ['setup.mjs', ['upgrade', 'codex', 'claude']],
+    ['conformance/matrix.mjs', ['unknown']],
+    ['conformance/matrix.mjs', ['claude', 'codex']]
+  ]) {
+    const result = spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', env: { HOME, PATH: HOME } })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /Usage: npm run/)
+    assert.deepEqual(readdirSync(HOME), [])
+  }
+})
