@@ -7,6 +7,7 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
   if (!agents.includes(agent)) throw Error('Expected claude, agy or codex')
   if (!['read-only', 'workspace-write', 'worktree'].includes(mode)) throw Error('Invalid mode')
   if (!task?.trim()) throw Error('A task is required')
+  if (session !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(session)) throw Error('Invalid session')
   const read = mode === 'read-only'
   const args = []
   let input = task
@@ -32,7 +33,7 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
   }
   for (const [flag, value] of [['--model',model],['--effort',effort]]) {
     if (value !== undefined) {
-      if (!value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
+      if (typeof value !== 'string' || !value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
       args.push(flag, value)
     }
   }
@@ -68,35 +69,81 @@ export function consume(state, e) {
   }
 }
 
-export async function execute(options, task, started = () => {}, progress = () => {}) {
+// Give descendants time to flush pipes after exit or termination.
+const drainMs = 2000
+const diagnosticLimit = 4096
+
+export function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error
+  }
+}
+
+export async function execute(options, task, {signal, progress, started} = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  signal?.throwIfAborted()
   const {args,input} = invocation(options, task)
   const env = {...process.env, DELEGATE_CHILD:'1'}
   delete env.CLAUDECODE
   const child = spawn(options.agent, args, {cwd:options.cwd, env, detached:true})
   const state = {}
-  let diagnostic = ''
-  const diagnosticLimit = 4096
+  let diagnostic = '', failure, timer
+  function drain() {
+    timer ??= setTimeout(() => {
+      if (child.pid) signalGroup(child.pid, 'SIGKILL')
+      child.stdout.destroy()
+      child.stderr.destroy()
+      child.stdin.destroy()
+    }, drainMs)
+  }
+  function stop(reason) {
+    failure ??= reason
+    if (child.pid) signalGroup(child.pid, 'SIGTERM')
+    drain()
+  }
+  const abort = () => stop(signal.reason)
   const closed = new Promise((resolve,reject) => {
     child.once('error', reject)
-    child.once('close', (code,signal) => resolve(signal || code))
+    child.once('exit', drain)
+    child.once('close', (code,sig) => resolve(sig || code))
   })
-  child.stdin.on('error', error => { diagnostic += error.message })
+  signal?.addEventListener('abort', abort, {once:true})
+  child.stdin.on('error', error => { diagnostic = error.message })
   child.stderr.setEncoding('utf8').on('data', data => { diagnostic = (diagnostic + data).slice(-diagnosticLimit) })
-  if (child.pid) started(child.pid)
   createInterface({input:child.stdout}).on('line', line => {
+    if (!line.trim() || failure) return
+    let event
     try {
-      const e = JSON.parse(line)
-      consume(state,e)
-      progress(e.type || e.event)
+      event = JSON.parse(line)
+    } catch {
+      diagnostic = (diagnostic + line).slice(-diagnosticLimit)
+      return
+    }
+    try {
+      consume(state,event)
+      progress?.(event.type || event.event)
     } catch (error) {
-      state.error = 'Invalid worker output: ' + error.message
+      stop(error)
     }
   })
-  child.stdin.end(input)
-  const exit = await closed
-  if (exit || state.error || !state.done || !state.result?.trim() || !state.session) {
-    throw Error(String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')')
+  try {
+    try {
+      if (child.pid) started?.(child.pid)
+      child.stdin.end(input)
+    } catch (error) {
+      stop(error)
+    }
+    const exit = await closed
+    if (failure) throw failure
+    if (exit || state.error || !state.done || !state.result?.trim() || !state.session) {
+      throw Error(String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')')
+    }
+    return state
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    if (failure && child.pid) signalGroup(child.pid, 'SIGKILL')
   }
-  return state
 }

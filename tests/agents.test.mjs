@@ -1,0 +1,42 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {agents, invocation, consume} from '../plugins/delegate/src/agents.mjs'
+
+for (const agent of agents) {
+  test(agent + ' uses native defaults and forwards arbitrary model IDs and effort', () => {
+    const task = '--flag\n"quoted"'
+    const {args,input} = invocation({agent},task)
+    assert.ok(!args.includes('--model') && !args.includes('--effort'))
+    assert.equal(agent === 'agy' ? JSON.parse(input).message.content : input, task)
+    const model = 'vendor/model-2045:preview'
+    const run = invocation({agent,model,effort:'future',session:'s1'},task)
+    assert.deepEqual(run.args.slice(run.args.indexOf('--model'),run.args.indexOf('--model')+4),
+      ['--model',model,'--effort','future'])
+    assert.ok(run.args.includes('s1'))
+    assert.throws(() => invocation({agent,model:'-x'},task),/Invalid/)
+    assert.throws(() => invocation({agent,session:'--last'},task),/session/)
+  })
+}
+
+test('AGY retains the init session on a failed response', () => {
+  const state = {}
+  consume(state,{event:'init',conversation_id:'c1',init:{model:'m1'}})
+  consume(state,{event:'result',result:{status:'FAILED',response:'partial'}})
+  assert.equal(state.error,'FAILED')
+  assert.equal(state.modelUsed,'m1')
+  assert.equal(state.session,'c1')
+  const {args} = invocation({agent:'agy'},'inspect')
+  const settings = JSON.parse(args[args.indexOf('--settings')+1])
+  assert.ok(settings.permissions.deny.includes('command(*)'))
+  assert.ok(settings.permissions.deny.includes('write_file(*)'))
+})
+
+test('incomplete Claude and Codex turns never become successful answers', () => {
+  const claude = {}, codex = {}
+  consume(claude,{type:'result',session_id:'s1',subtype:'error_max_turns',result:'cap'})
+  assert.equal(claude.error,'cap')
+  consume(codex,{type:'item.completed',item:{type:'reasoning',text:'ignore'}})
+  consume(codex,{type:'turn.failed',error:{message:'boom'}})
+  assert.equal(codex.result,undefined)
+  assert.equal(codex.error,'boom')
+})
