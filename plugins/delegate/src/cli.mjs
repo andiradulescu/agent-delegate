@@ -4,6 +4,7 @@ import { text } from 'node:stream/consumers'
 
 const help = `Agent Delegate · local coding agents
 
+  delegate doctor [agent]                 Check installation, login and worker flags
   delegate agents                         Check installed CLIs
   delegate run <agent> <task>             Run claude, codex or agy
   delegate list [--team NAME]             Show jobs in this project
@@ -71,6 +72,7 @@ async function main() {
   if (!action || values.help || action === 'help') return console.log(help)
   const flags = {
     agents: [],
+    doctor: [],
     list: ['team'],
     status: [],
     logs: ['follow'],
@@ -85,6 +87,22 @@ async function main() {
   for (const [key, value] of Object.entries(values)) {
     if (key !== 'json' && !flags[action].includes(key)) throw Error('Unexpected --' + key + ' for ' + action)
     if (typeof value === 'string' && !value.trim()) throw Error('Empty --' + key)
+  }
+  if (action === 'doctor') {
+    const { agents } = await import('./agents.mjs')
+    const { diagnose } = await import('./doctor.mjs')
+    if (rest.length || (id !== undefined && !agents.includes(id)))
+      throw Error('Expected claude, agy or codex')
+    const rows = (id ? [id] : agents).map(diagnose)
+    if (rows.some((row) => row.authentication !== 'signed-in' || row.capabilities !== 'flags-present'))
+      process.exitCode = 1
+    if (values.json) return console.log(JSON.stringify(rows, null, 2))
+    for (const row of rows) {
+      const version = row.version || row.error || 'unavailable'
+      const flags = row.missingFlags?.length ? ' ' + row.missingFlags.join(' ') : ''
+      console.log(`${row.agent}  ${version}  login ${row.authentication}  worker ${row.capabilities}${flags}`)
+    }
+    return
   }
   if (['agents', 'list'].includes(action)) {
     if (id !== undefined) throw Error('Unexpected argument for ' + action)
@@ -107,9 +125,11 @@ async function main() {
   const jobs = await import('./jobs.mjs')
   let output
   switch (action) {
-    case 'agents':
-      output = jobs.catalog()
+    case 'agents': {
+      const { catalog } = await import('./doctor.mjs')
+      output = catalog()
       break
+    }
     case 'list':
       output = jobs.list(values.team)
       break

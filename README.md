@@ -80,6 +80,10 @@ If a supervisor disappears and a worker group still exists, the job shows `super
 
 Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run claude -`. The default worker deadline is 1,800 seconds. A wait returns current state after 30 seconds and leaves unfinished jobs running. Override either with `--timeout SECONDS`. The CLI exits nonzero for failed or cancelled results and incomplete waits.
 
+## Checking the installation
+
+Run `delegate doctor` for all three workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. A reported login does not guarantee model access or quota.
+
 ## Following a job
 
 ```sh

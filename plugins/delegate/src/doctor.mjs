@@ -1,0 +1,68 @@
+import { spawnSync } from 'node:child_process'
+import { agents, invocation } from './agents.mjs'
+
+// Bound local CLI diagnostics even if a credential helper cannot respond.
+const timeout = 5000
+function probe(agent, ...args) {
+  return spawnSync(agent, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' })
+}
+
+function installation(agent) {
+  const result = probe(agent, '--version')
+  return {
+    agent,
+    available: result.status === 0,
+    version: result.stdout?.trim(),
+    error: result.error?.message
+  }
+}
+
+export function catalog() {
+  return agents.map(installation)
+}
+
+function authentication(agent) {
+  if (agent === 'agy') {
+    const help = probe(agent, 'login', '--help')
+    if (help.status !== 0 || !(help.stdout + help.stderr).includes('--status')) return 'unverified'
+    const result = probe(agent, 'login', '--status')
+    if (result.status === 0) return 'signed-in'
+    if (result.status === 1 && /not (logged|signed) in/i.test(result.stdout + result.stderr))
+      return 'signed-out'
+  }
+  if (agent === 'codex') {
+    const result = probe(agent, 'login', 'status')
+    if (result.status === 0) return 'signed-in'
+    if (/not logged in/i.test(result.stdout + result.stderr)) return 'signed-out'
+  }
+  if (agent === 'claude') {
+    const result = probe(agent, 'auth', 'status', '--json')
+    try {
+      const data = JSON.parse(result.stdout)
+      if (data?.loggedIn === false) return 'signed-out'
+      if (data?.loggedIn === true && result.status === 0) return 'signed-in'
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return 'unverified'
+    }
+  }
+  return 'unverified'
+}
+
+export function diagnose(agent) {
+  const row = { ...installation(agent), authentication: 'unverified', capabilities: 'unverified' }
+  if (!row.available) return row
+  row.authentication = authentication(agent)
+  const help = agent === 'codex' ? probe(agent, 'exec', '--help') : probe(agent, '--help')
+  if (help.status === 0) {
+    const flags = new Set(
+      ['read-only', 'workspace-write'].flatMap((mode) =>
+        invocation({ agent, mode }, 'check').args.filter((a) => a.startsWith('--'))
+      )
+    )
+    const advertised = new Set((help.stdout + help.stderr).match(/--[a-z][a-z-]*/g))
+    row.missingFlags = [...flags].filter((flag) => !advertised.has(flag))
+    row.capabilities = row.missingFlags.length ? 'missing-flags' : 'flags-present'
+  }
+  return row
+}

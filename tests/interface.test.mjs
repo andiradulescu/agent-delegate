@@ -205,3 +205,21 @@ test('CLI follows the lifecycle to failure and MCP resumes after the last seen e
   ])
     assert.equal(read(args).isError, true)
 })
+
+test('doctor reports missing CLIs without claiming that authentication failed', (t) => {
+  const run = fixture(t)
+  const result = run('cli', ['doctor', '--json'])
+  assert.equal(result.status, 1)
+  assert.equal(result.stderr, '')
+  const rows = JSON.parse(result.stdout)
+  assert.deepEqual(
+    rows.map((row) => row.agent),
+    ['claude', 'agy', 'codex']
+  )
+  for (const row of rows) {
+    assert.equal(row.available, false)
+    assert.equal(row.authentication, 'unverified')
+    assert.equal(row.capabilities, 'unverified')
+    assert.match(row.error, /ENOENT/)
+  }
+})

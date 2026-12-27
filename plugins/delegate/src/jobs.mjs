@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { homedir } from 'node:os'
-import { spawn, spawnSync, execFile } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { setup, subscribe, dispatch, deliverPending, acknowledge } from './wake.mjs'
-import { invocation, execute, agents, processPresent } from './agents.mjs'
+import { invocation, execute, processPresent } from './agents.mjs'
 
 const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
@@ -141,17 +141,6 @@ export function list(team, root = current) {
     })
 }
 
-export function catalog() {
-  return agents.map((agent) => {
-    const probe = spawnSync(agent, ['--version'], { encoding: 'utf8', timeout: 5000 })
-    return {
-      agent,
-      available: probe.status === 0,
-      version: probe.stdout?.trim(),
-      error: probe.error?.message
-    }
-  })
-}
 // A linked Git worktree has a .git file. Each worktree owns its own checkout.
 function checkout({ cwd, mode }) {
   if (mode === 'worktree') return cwd
