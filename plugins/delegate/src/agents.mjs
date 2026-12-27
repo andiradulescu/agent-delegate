@@ -43,12 +43,13 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
       '--input-format',
       'stream-json',
       '--output-format',
-      'stream-json',
-      '--mode',
-      read ? 'plan' : 'accept-edits',
-      '--settings',
-      JSON.stringify({ enableTerminalSandbox: true, permissions: { deny } })
+      'stream-json'
     )
+    // Plan mode is ignored when slash commands are disabled. Pin request review instead of auto.
+    const settings = { enableTerminalSandbox: true, toolPermission: 'request-review', permissions: { deny } }
+    if (read) settings.agentMode = ''
+    else args.push('--mode', 'accept-edits')
+    args.push('--settings', JSON.stringify(settings))
     if (session) args.push('--conversation', session)
     input = JSON.stringify({ event: 'user', message: { content: task } }) + '\n'
   } else {
@@ -99,6 +100,13 @@ export function consume(state, e) {
     state.session = r.conversation_id || state.session
     state.result = r.response
     if (r.status !== 'SUCCESS' || r.error) state.error = r.error || r.status || 'AGY failed'
+    else if (r.denied_actions?.length) {
+      const actions = new Set(r.denied_actions.map((item) => item?.action || 'unknown tool'))
+      state.error =
+        'AGY headless permission denied for ' +
+        [...actions].join(', ') +
+        '. Check for partial changes before retrying.'
+    }
     state.done = true
   }
   if (e.type === 'result') {

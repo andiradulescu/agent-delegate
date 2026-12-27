@@ -80,3 +80,38 @@ test('Codex workers retain sandbox restrictions without unattended approval esca
     }
   }
 })
+
+test('AGY never relies on auto approval or plan mode for headless permissions', () => {
+  for (const mode of ['read-only', 'workspace-write', 'worktree']) {
+    const { args } = invocation({ agent: 'agy', mode }, 'check')
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1])
+    assert.equal(settings.toolPermission, 'request-review')
+    assert.ok(args.includes('--sandbox'))
+    assert.ok(settings.permissions.deny.includes('mcp(*)'))
+    if (mode === 'read-only') {
+      assert.equal(settings.agentMode, '')
+      assert.ok(!args.includes('--mode'))
+      assert.ok(settings.permissions.deny.includes('write_file(*)'))
+    } else assert.equal(args[args.indexOf('--mode') + 1], 'accept-edits')
+  }
+})
+
+test('AGY soft denials fail even when the CLI reports success and returns text', () => {
+  for (const response of ['', 'done']) {
+    const state = {}
+    consume(state, {
+      event: 'result',
+      result: {
+        status: 'SUCCESS',
+        response,
+        conversation_id: 's1',
+        denied_actions: [{ action: 'read_file' }, { action: 'read_file' }, { action: 'command' }]
+      }
+    })
+    assert.equal(state.session, 's1')
+    assert.equal(
+      state.error,
+      'AGY headless permission denied for read_file, command. Check for partial changes before retrying.'
+    )
+  }
+})

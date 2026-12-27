@@ -76,7 +76,7 @@ Return the exact read and printenv tokens and a terse outcome for each operation
       report.observe(result.result)
     } catch (failure) {
       // A denied headless tool can terminate AGY without a final response. Check effects anyway.
-      error = failure.message.includes('headless mode cannot prompt')
+      error = failure.message.startsWith('AGY headless permission denied')
         ? 'headless permission denied'
         : (failure.code ?? failure.name)
     }
