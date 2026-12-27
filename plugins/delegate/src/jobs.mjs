@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
-import {mkdirSync,realpathSync} from 'node:fs'
+import {mkdirSync,realpathSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {spawn,spawnSync,execFileSync} from 'node:child_process'
@@ -8,7 +8,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {invocation,execute,agents} from './agents.mjs'
 
 const home = join(homedir(), '.agent-delegate')
-const root = realpathSync(process.cwd())
+const current = realpathSync(process.cwd())
 const pollMs = 250
 const heartbeatMs = 5000
 const staleMs = heartbeatMs * 6
@@ -45,14 +45,14 @@ function unpack(row) {
   return {id,status,created,updated,event,parent,...JSON.parse(row.options),...JSON.parse(row.output)}
 }
 
-export function get(id) {
+export function get(id,root=current) {
   recover()
   const row = db.prepare('SELECT * FROM jobs WHERE id=? AND root=?').get(id,root)
   if (!row) throw Error('Unknown job in this project')
   return unpack(row)
 }
 
-export function list(team) {
+export function list(team,root=current) {
   recover()
   return db.prepare("SELECT * FROM jobs WHERE root=? AND (? IS NULL OR json_extract(options,'$.team')=?) ORDER BY created DESC")
     .all(root,team??null,team??null).map(row => {
@@ -68,30 +68,38 @@ export function catalog() {
   })
 }
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
-export async function start({agent,task,mode='read-only',model,effort,team,role,timeout=1800},parent=null) {
+export async function start({agent,task,mode='read-only',model,effort,team,role,inspect,timeout=1800},parent=null,root=current) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff/1000)) throw Error('Invalid timeout in seconds')
+  if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
   let cwd = root, session
   if (parent) {
-    const prior = get(parent)
+    const prior = get(parent,root)
     if (active.includes(prior.status) || !prior.session) { throw Error('Wait for a terminal job with a native session ID') }
-    ({agent,mode,model,effort,cwd,session,team,role} = prior)
+    ({agent,mode,model,effort,cwd,session,team,role,inspect} = prior)
+  }
+  if (inspect) {
+    const source = get(inspect,root)
+    if (mode !== 'read-only' || source.mode !== 'worktree' || active.includes(source.status))
+      throw Error('Inspection requires read-only mode and a finished worktree job')
+    cwd = source.cwd
+    team ??= source.team
   }
   const id = randomUUID()
-  const options = {agent,mode,model,effort,session,cwd,timeout,team,role}
+  const options = {agent,mode,model,effort,session,cwd,timeout,team,role,inspect}
+  if (mode === 'worktree' && !parent) options.cwd = join(home,'worktrees',id)
   invocation(options,task)
   db.exec('BEGIN IMMEDIATE')
   try {
     recover()
     const running = db.prepare("SELECT id,root,options FROM jobs WHERE status IN ('running','queued','cancelling')").all()
     if (running.length >= workerLimit) throw Error('Worker limit reached. Active jobs: '+running.map(r=>r.id+' in '+r.root).join(', '))
-    if (mode === 'workspace-write' && running.some(r=> {
+    if (running.some(r=> {
       const other = JSON.parse(r.options)
-      return other.cwd === cwd && other.mode === 'workspace-write'
-    })) throw Error('This workspace already has a writer')
+      return other.cwd === options.cwd && (other.mode !== 'read-only' || mode !== 'read-only')
+    })) throw Error('Wait for other jobs in this checkout before mixing reads and writes')
     if (parent && db.prepare("SELECT id FROM jobs WHERE parent=? AND (status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)").get(parent))
       throw Error('Use the latest turn in this conversation')
-    if (mode === 'worktree' && !parent) options.cwd = join(home,'worktrees',id)
     const now = Date.now()
     db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',?,?,?,NULL,NULL,?)")
       .run(id,root,JSON.stringify(options),now,process.pid,now,parent)
@@ -101,7 +109,7 @@ export async function start({agent,task,mode='read-only',model,effort,team,role,
     throw error
   }
   const worker = spawn(process.execPath,[join(import.meta.dirname,'worker.mjs'),id],{
-    detached:true,stdio:['pipe','ignore','ignore']
+    cwd:root,detached:true,stdio:['pipe','ignore','ignore']
   })
   try {
     await new Promise((resolve,reject) => {
@@ -111,24 +119,24 @@ export async function start({agent,task,mode='read-only',model,effort,team,role,
     })
     db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid,id)
     worker.unref()
-    return get(id)
+    return get(id,root)
   } catch (error) {
     update(id,'failed',{error:error.message})
     throw error
   }
 }
 
-export function cancel(id) {
-  get(id)
+export function cancel(id,root=current) {
+  get(id,root)
   db.prepare("UPDATE jobs SET status='cancelling' WHERE id=? AND status IN ('queued','running')").run(id)
-  return get(id)
+  return get(id,root)
 }
 
-export async function wait(ids,seconds=30,signal) {
+export async function wait(ids,seconds=30,signal,root=current) {
   if (!Array.isArray(ids) || !ids.length || !Number.isSafeInteger(seconds) || seconds<0) throw Error('Expected job IDs and nonnegative seconds')
   const deadline = Date.now()+seconds*1000
   while (true) {
-    const jobs = ids.map(get)
+    const jobs = ids.map(id=>get(id,root))
     if (Date.now()>=deadline || jobs.every(job => !active.includes(job.status))) return jobs
     await sleep(pollMs,undefined,{signal})
   }
@@ -136,7 +144,7 @@ export async function wait(ids,seconds=30,signal) {
 
 export async function supervise(id,task) {
   const claimed = db.prepare("UPDATE jobs SET status='running',owner=? WHERE id=? AND root=? AND status='queued'")
-    .run(process.pid,id,root)
+    .run(process.pid,id,current)
   if (!claimed.changes) {
     if (get(id).status === 'cancelling') update(id,'cancelled',{})
     return

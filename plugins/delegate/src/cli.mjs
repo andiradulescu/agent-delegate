@@ -16,6 +16,7 @@ Run options
   --model ID       Native model or alias (defaults to the harness setting)
   --effort LEVEL   Passed to the harness unchanged
   --mode MODE      read-only (default), workspace-write or worktree
+  --inspect ID     Review a finished worktree job from this project
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
 
@@ -35,7 +36,7 @@ function display(job) {
 }
 
 async function main() {
-  const strings = ['model','effort','mode','timeout','team','role']
+  const strings = ['model','effort','mode','timeout','team','role','inspect']
   const {values,positionals:[action,id,...rest]} = parseArgs({
     options:{...Object.fromEntries(strings.map(k=>[k,{type:'string'}])),
       background:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean',short:'h'}},allowPositionals:true

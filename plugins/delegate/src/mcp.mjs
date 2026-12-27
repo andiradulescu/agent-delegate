@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import {createInterface} from 'node:readline'
-import {execFile} from 'node:child_process'
-import {promisify} from 'node:util'
-import {isAbsolute,join} from 'node:path'
+import {realpathSync} from 'node:fs'
+import {isAbsolute} from 'node:path'
+import {start,wait,get,list,catalog,cancel} from './jobs.mjs'
 import {agents} from './agents.mjs'
 
-const run = promisify(execFile)
 const string = {type:'string',minLength:1}
 const seconds = {type:'integer',minimum:1,maximum:Math.floor(0x7fffffff/1000)}
 const cwd = {...string,description:'Absolute path of the project root. Use the same path for all operations.'}
@@ -16,7 +15,7 @@ function tool(name,description,properties={},required=[]) {
 
 tool('list_agents','Check installed local coding CLIs and versions.')
 tool('spawn_agent','Start a background worker. Default read-only. Only use write modes with explicit user authorization.',
-  {cwd,agent:{...string,enum:agents},task:string,mode:{...string,enum:['read-only','workspace-write','worktree']},model:string,effort:string,team:string,role:string,timeout:seconds},
+  {cwd,agent:{...string,enum:agents},task:string,mode:{...string,enum:['read-only','workspace-write','worktree']},model:string,effort:string,team:string,role:string,inspect:{...string,description:"Read-only inspection of a finished worktree job by ID"},timeout:seconds},
   ['cwd','agent','task'])
 tool('get_agent','Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team.',{cwd,id:string,team:string},['cwd'])
 tool('wait_agent','Wait up to timeout seconds for jobs. Defaults to 30 seconds.',{cwd,ids:{type:'array',items:string,minItems:1},timeout:seconds},['cwd','ids'])
@@ -37,22 +36,17 @@ async function call({name,arguments:a={}},signal) {
     if (!Object.hasOwn(schema.properties,key) || !validate(schema.properties[key],value)) throw Error('Invalid '+key)
   }
   if (a.cwd && !isAbsolute(a.cwd)) throw Error('Expected absolute project root')
-  const args = {
-    list_agents:['agents'],spawn_agent:['run',a.agent,'--background'],
-    send_message:['send',a.id,'--background'],get_agent:a.id ? ['result',a.id] : ['list'],
-    wait_agent:['wait',...(a.ids ?? [])],cancel_agent:['cancel',a.id]
-  }[name]
-  for (const id of [a.id,...(a.ids ?? [])]) if (id?.startsWith('-')) throw Error('Invalid job ID')
-  for (const key of ['mode','model','effort','timeout','team','role']) if (a[key] !== undefined) args.push('--'+key+'='+a[key])
-  if (a.task) args.push('-')
-  args.push('--json')
-  const promise = run(process.execPath,[join(import.meta.dirname,'cli.mjs'),...args],{cwd:a.cwd,signal})
-  promise.child.stdin.on('error',error => {
-    if (error.code !== 'EPIPE') promise.child.kill()
-  })
-  promise.child.stdin.end(a.task)
-  const {stdout} = await promise
-  return {content:[{type:'text',text:stdout.trim()}]}
+  const root = a.cwd && realpathSync(a.cwd)
+  let result
+  switch(name) {
+    case 'list_agents': result = catalog(); break
+    case 'spawn_agent': result = await start(a,null,root); break
+    case 'send_message': result = await start(a,a.id,root); break
+    case 'get_agent': result = a.id ? get(a.id,root) : list(a.team,root); break
+    case 'wait_agent': result = await wait(a.ids,a.timeout,signal,root); break
+    case 'cancel_agent': result = cancel(a.id,root); break
+  }
+  return {content:[{type:'text',text:JSON.stringify(result)}]}
 }
 
 const requests = new Map()
@@ -90,3 +84,5 @@ for await (const line of lines) {
     else void handle(message)
   } catch { reply(null,{error:{code:-32700,message:'Parse error'}}) }
 }
+
+for (const controller of requests.values()) controller.abort()
