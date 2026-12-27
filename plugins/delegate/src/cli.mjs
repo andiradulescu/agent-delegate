@@ -10,6 +10,7 @@ const help = `Agent Delegate · local coding agents
   delegate result <id>                    Read progress or the final answer
   delegate send <id> <task>               Continue the latest turn
   delegate wait <id> [id...]              Wait up to 30 seconds for results
+  delegate watch <id> [id...]            Print a single completion event
   delegate cancel <id>                    Request cancellation
 
 Run options
@@ -43,6 +44,8 @@ async function main() {
     positionals: [action, id, ...rest]
   } = parseArgs({
     options: {
+      policy: { type: 'string' },
+      subscription: { type: 'string' },
       ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
       background: { type: 'boolean' },
       json: { type: 'boolean' },
@@ -57,6 +60,7 @@ async function main() {
     result: [],
     cancel: [],
     wait: ['timeout'],
+    watch: ['policy', 'subscription'],
     run: [...strings, 'background'],
     send: ['timeout', 'background']
   }
@@ -67,6 +71,8 @@ async function main() {
   }
   if (['agents', 'list'].includes(action)) {
     if (id !== undefined) throw Error('Unexpected argument for ' + action)
+  } else if (action === 'watch' && values.subscription) {
+    if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
     throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
   if (['result', 'cancel'].includes(action) && rest.length) throw Error('Expected one job ID')
@@ -88,6 +94,14 @@ async function main() {
     case 'cancel':
       output = jobs.cancel(id)
       break
+    case 'watch': {
+      const ids = [id, ...rest]
+      const policy = values.policy ?? (rest.length ? 'when-all-finished' : 'on-completion')
+      const subscription = values.subscription ?? (await jobs.watch(ids, policy)).id
+      const message = subscription && (await jobs.listen(subscription))
+      if (message) console.log(values.json ? JSON.stringify({ message }) : message)
+      return
+    }
     case 'wait':
       output = await jobs.wait([id, ...rest], timeout)
       break

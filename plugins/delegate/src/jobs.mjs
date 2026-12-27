@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { spawn, spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { setup, subscribe, dispatch, deliverPending, acknowledge } from './wake.mjs'
 import { invocation, execute, agents } from './agents.mjs'
 
 const run = promisify(execFile)
@@ -25,6 +26,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   owner INTEGER, updated INTEGER, event TEXT, output TEXT, parent TEXT);
   CREATE UNIQUE INDEX IF NOT EXISTS active_turn ON jobs(parent)
     WHERE status IN ('queued','running','cancelling')`)
+
+setup(db)
 
 function update(id, status, output) {
   db.prepare('UPDATE jobs SET status=?,output=?,updated=? WHERE id=?').run(
@@ -188,6 +191,7 @@ export async function start(
       JSON.stringify({ error: error.message }),
       id
     )
+    await deliverPending(db, id)
     throw error
   }
   return get(id, root)
@@ -196,6 +200,9 @@ export async function start(
 export function cancel(id, root = current) {
   get(id, root)
   db.prepare("UPDATE jobs SET status='cancelling' WHERE id=? AND status IN ('queued','running')").run(id)
+  db.prepare(
+    "UPDATE watches SET state='suppressed',updated=? WHERE state='waiting' AND root=? AND ? IN (SELECT value FROM json_each(ids))"
+  ).run(Date.now(), root, id)
   return get(id, root)
 }
 
@@ -263,5 +270,48 @@ export async function supervise(id, task) {
     clearInterval(watcher)
     clearTimeout(deadline)
     process.off('SIGTERM', cancelRun)
+    await deliverPending(db, id)
   }
+}
+
+export async function watch(ids, policy, root = current, thread = null, owner) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  recover()
+  const registration = subscribe(db, root, ids, policy, thread, owner)
+  if (thread && policy !== 'never') {
+    await deliverPending(db, null, thread)
+    if (registration.id) registration.state = watchState(registration.id)
+  }
+  return registration
+}
+
+function watchState(id) {
+  const row = db.prepare('SELECT state FROM watches WHERE id=?').get(id)
+  if (!row) throw Error('Unknown wake subscription')
+  return row.state
+}
+
+export async function listen(id) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  if (!db.prepare('SELECT id FROM watches WHERE id=? AND thread IS NULL').get(id))
+    throw Error('Unknown monitor subscription')
+  while (watchState(id) === 'waiting') {
+    recover()
+    const line = await dispatch(db, id)
+    if (line) return line
+    if (watchState(id) === 'waiting') await sleep(pollMs)
+  }
+}
+
+export function receive(root, id, thread) {
+  const ids = acknowledge(db, root, id, thread)
+  if (!ids.length) return { event: id, duplicate: true }
+  return { event: id, jobs: ids.map((job) => get(job, root)) }
+}
+
+// Reconcile missed worker exits while a Codex parent is still connected.
+export async function reconcile(thread) {
+  recover()
+  await deliverPending(db, null, thread)
+  return Boolean(db.prepare("SELECT 1 FROM watches WHERE thread=? AND state='waiting' LIMIT 1").get(thread))
 }

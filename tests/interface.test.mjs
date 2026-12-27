@@ -80,7 +80,7 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
   assert.equal(rows[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(
     rows[1].result.tools.map((t) => t.name),
-    ['list_agents', 'spawn_agent', 'get_agent', 'wait_agent', 'send_message', 'cancel_agent']
+    ['list_agents', 'spawn_agent', 'get_agent', 'wait_agent', 'send_message', 'cancel_agent', 'watch_agent']
   )
   for (const i of [2, 3, 4]) assert.equal(rows[i].result.isError, true)
   assert.equal(rows[5].result.content[0].text, '[]')
@@ -99,4 +99,67 @@ test('all hosts and MCP advertise the package version', async (t) => {
   assert.equal(json('.claude-plugin/marketplace.json').plugins[0].version, version)
   const init = fixture(t)('mcp', [], '{"jsonrpc":"2.0","id":0,"method":"initialize"}\n')
   assert.equal(JSON.parse(init.stdout).result.serverInfo.version, version)
+})
+
+test('watch command survives MCP restart, discloses only status and returns the job on acknowledgement', (t) => {
+  const run = fixture(t)
+  const job = JSON.parse(run('cli', ['run', 'agy', '--json', 'private worker task']).stdout)
+  function call(name, args, client = 'claude-code', meta = {}) {
+    const input =
+      [
+        ['initialize', { clientInfo: { name: client } }],
+        ['tools/call', { name, arguments: { cwd: job.cwd, ...args }, _meta: meta }]
+      ]
+        .map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+        .join('\n') + '\n'
+    const result = run('mcp', [], input)
+    assert.equal(result.stderr, '')
+    const row = result.stdout
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .find((x) => x.id === 1)
+    if (row.result.isError) throw Error(row.result.content[0].text)
+    return JSON.parse(row.result.content[0].text)
+  }
+  const opts = { ids: [job.id], policy: 'on-failure' }
+  assert.throws(() => call('watch_agent', opts, 'codex-mcp-client'), /thread/)
+  assert.throws(() => call('watch_agent', { ...opts, threadId: 'untrusted' }), /Invalid/)
+  const watch = call('watch_agent', opts)
+  assert.ok(watch.command.includes(watch.id))
+  const line = run('cli', ['watch', '--subscription', watch.id])
+  assert.equal(line.status, 0)
+  assert.ok(line.stdout.includes(job.id + ' failed'))
+  assert.doesNotMatch(line.stdout, /private worker task|ENOENT/)
+  assert.equal(run('cli', ['watch', '--subscription', watch.id]).stdout, '')
+  assert.equal(call('get_agent', { event: watch.id }).jobs[0].id, job.id)
+  assert.equal(call('get_agent', { event: watch.id }).duplicate, true)
+})
+
+test('two competing listeners share one delivery across processes', async (t) => {
+  const run = fixture(t)
+  const job = JSON.parse(run('cli', ['run', 'agy', '--json', 'private task']).stdout)
+  const messages =
+    [
+      ['initialize', {}],
+      [
+        'tools/call',
+        { name: 'watch_agent', arguments: { cwd: job.cwd, ids: [job.id], policy: 'on-completion' } }
+      ]
+    ]
+      .map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+      .join('\n') + '\n'
+  const response = run('mcp', [], messages)
+  const event = JSON.parse(JSON.parse(response.stdout.trim().split('\n').at(-1)).result.content[0].text)
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const listen = () =>
+    promisify(execFile)(
+      process.execPath,
+      [resolve('plugins/delegate/src/cli.mjs'), 'watch', '--subscription', event.id],
+      { env: { HOME: job.cwd, PATH: job.cwd }, timeout: 5000 }
+    )
+  const deliveries = await Promise.all([listen(), listen()])
+  assert.equal(deliveries.filter((r) => r.stdout.includes(job.id)).length, 1)
+  assert.ok(deliveries.every((r) => !r.stderr))
 })

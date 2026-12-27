@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline'
 import { realpathSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
-import { start, wait, get, list, catalog, cancel } from './jobs.mjs'
+import { randomUUID } from 'node:crypto'
+import { policies, parentThread } from './wake.mjs'
+import { isAbsolute, join } from 'node:path'
+import { start, wait, get, list, catalog, cancel, watch, receive, reconcile } from './jobs.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.3.0'
+const version = '0.4.0'
 const string = { type: 'string', minLength: 1 }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
 const cwd = {
@@ -41,8 +43,8 @@ tool(
 )
 tool(
   'get_agent',
-  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team.',
-  { cwd, id: string, team: string },
+  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team. Pass event alone with cwd to acknowledge and retrieve a wake group once.',
+  { cwd, id: string, team: string, event: string },
   ['cwd']
 )
 tool(
@@ -59,6 +61,39 @@ tool(
 )
 tool('cancel_agent', 'Request termination of a job and its worker group.', { cwd, id: string }, ['cwd', 'id'])
 
+tool(
+  'watch_agent',
+  'Arm one wake-up for explicit jobs. Codex queues a turn automatically. For other hosts launch the returned command in Monitor or a native background task. Use never to disarm.',
+  { cwd, ids: { type: 'array', items: string, minItems: 1 }, policy: { ...string, enum: policies } },
+  ['cwd', 'ids', 'policy']
+)
+
+const connection = randomUUID()
+let client
+const connectedThreads = new Set()
+// Worker exits normally deliver immediately. Check for a lost supervisor once per stale heartbeat window.
+const recoveryMs = 30000
+function track(thread) {
+  if (connectedThreads.has(thread)) return
+  connectedThreads.add(thread)
+  async function check() {
+    if (!connectedThreads.has(thread)) return
+    try {
+      if (!(await reconcile(thread))) {
+        connectedThreads.delete(thread)
+        return
+      }
+    } catch (error) {
+      console.error('Wake recovery failed:', error.message)
+    }
+    setTimeout(check, recoveryMs).unref()
+  }
+  setTimeout(check, recoveryMs).unref()
+}
+function quote(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
 function validate(schema, value) {
   if (schema.type === 'array')
     return Array.isArray(value) && value.length && value.every((v) => validate(schema.items, v))
@@ -67,7 +102,7 @@ function validate(schema, value) {
   return typeof value === 'string' && value.trim() && (!schema.enum || schema.enum.includes(value))
 }
 
-async function call({ name, arguments: a = {} }, signal) {
+async function call({ name, arguments: a = {}, _meta }, signal) {
   const schema = tools.find((t) => t.name === name)?.inputSchema
   if (!schema || !a || typeof a !== 'object' || Array.isArray(a)) throw Error('Invalid tool call')
   for (const key of schema.required) if (!Object.hasOwn(a, key)) throw Error('Missing ' + key)
@@ -79,6 +114,25 @@ async function call({ name, arguments: a = {} }, signal) {
   const root = a.cwd && realpathSync(a.cwd)
   let result
   switch (name) {
+    case 'watch_agent': {
+      const thread = parentThread(client, _meta)
+      result = await watch(a.ids, a.policy, root, thread, thread ?? connection)
+      if (thread && result.state === 'waiting') track(thread)
+      if (!thread && result.state === 'waiting') {
+        result.command = [
+          process.execPath,
+          join(import.meta.dirname, 'cli.mjs'),
+          'watch',
+          '--subscription',
+          result.id
+        ]
+          .map(quote)
+          .join(' ')
+        result.action =
+          'Start this command once in Claude Monitor or AGY run_command as a non-daemon background task. If unavailable, use wait_agent.'
+      }
+      break
+    }
     case 'list_agents':
       result = catalog()
       break
@@ -89,7 +143,12 @@ async function call({ name, arguments: a = {} }, signal) {
       result = await start(a, a.id, root)
       break
     case 'get_agent':
-      result = a.id ? get(a.id, root) : list(a.team, root)
+      if (a.event && (a.id || a.team)) throw Error('Pass event with cwd only')
+      result = a.event
+        ? receive(root, a.event, parentThread(client, _meta))
+        : a.id
+          ? get(a.id, root)
+          : list(a.team, root)
       break
     case 'wait_agent':
       result = await wait(a.ids, a.timeout, signal, root)
@@ -114,6 +173,7 @@ async function handle({ id, method, params }) {
   try {
     let result
     if (method === 'initialize') {
+      client = params?.clientInfo?.name
       result = {
         protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
         capabilities: { tools: {} },
@@ -147,4 +207,5 @@ for await (const line of lines) {
   }
 }
 
+connectedThreads.clear()
 for (const controller of requests.values()) controller.abort()
