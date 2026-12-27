@@ -45,24 +45,28 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
 }
 
 export function consume(state, e) {
+  if (e.type === 'system' && e.subtype === 'init') {
+    state.session = e.session_id
+    if (e.model) state.modelsUsed = [e.model]
+  }
   if (e.type === 'thread.started') state.session = e.thread_id
   if (e.type === 'item.completed' && e.item?.type === 'agent_message') state.result = e.item.text
   if (e.type === 'turn.failed') state.error = e.error?.message || 'Codex turn failed'
   if (e.type === 'turn.completed') state.done = true
   if (e.event === 'init') {
     state.session = e.conversation_id
-    state.modelUsed = e.init?.model
+    if (e.init?.model) state.modelsUsed = [e.init.model]
   }
   if (e.event === 'result') {
-    const r = e.result
+    const r = e.result ?? {}
     state.session = r.conversation_id || state.session
     state.result = r.response
     if (r.status !== 'SUCCESS' || r.error) state.error = r.error || r.status || 'AGY failed'
     state.done = true
   }
   if (e.type === 'result') {
-    state.session = e.session_id
-    state.modelUsed = Object.keys(e.modelUsage ?? {})
+    state.session = e.session_id || state.session
+    if (e.modelUsage) state.modelsUsed = Object.keys(e.modelUsage)
     state.result = e.result
     if (e.is_error || e.subtype !== 'success') state.error = e.result || e.subtype || 'Claude failed'
     state.done = true
@@ -139,7 +143,7 @@ export async function execute(options, task, {signal, progress, started} = {}) {
     }
     try {
       consume(state,event)
-      progress?.(event.type || event.event)
+      progress?.(event.type || event.event,state.session)
     } catch (error) {
       stop(error)
     }

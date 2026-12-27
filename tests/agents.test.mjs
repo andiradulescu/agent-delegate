@@ -23,7 +23,7 @@ test('AGY retains the init session on a failed response', () => {
   consume(state,{event:'init',conversation_id:'c1',init:{model:'m1'}})
   consume(state,{event:'result',result:{status:'FAILED',response:'partial'}})
   assert.equal(state.error,'FAILED')
-  assert.equal(state.modelUsed,'m1')
+  assert.deepEqual(state.modelsUsed,['m1'])
   assert.equal(state.session,'c1')
   const {args} = invocation({agent:'agy'},'inspect')
   const settings = JSON.parse(args[args.indexOf('--settings')+1])

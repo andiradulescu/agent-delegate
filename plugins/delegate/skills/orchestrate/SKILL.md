@@ -1,0 +1,28 @@
+---
+name: orchestrate
+description: Coordinate multiple Claude, Codex or Antigravity workers to resolve a decision or deliver and independently verify a change.
+---
+
+You are the orchestrator. Own the conclusion and the final checks. Use the delegate MCP tools. Keep this conversation open through completion or a concrete blocker. Children do not spawn agents.
+
+## Scope
+
+Read the project instructions, current diff and requested outcome. Agree on the constraints from the user's request. Define numbered acceptance criteria with observable evidence. Pick a short unique team name. Use the same absolute project cwd and team for each spawn_agent call. Use get_agent with cwd and team to recover jobs after interruption. Check the current files and Git state before resuming.
+
+Each task should give the role, objective, files and baseline, allowed actions, constraints, evidence to return and stop conditions. Use separate sessions for independent judgments. Match each agent, model and effort to user preferences. Keep at most two workers active, serialize heavy jobs and give each writer exclusive file ownership.
+
+## Decisions
+
+1. Ask two workers independently for options, evidence, tradeoffs and a recommendation. Set role to advisor. Do not bias them with each other's answers.
+2. Use wait_agent with both ids. A timeout with running jobs means wait again. Examine the actual evidence. Send the strongest conflicting claim and a specific question to each relevant worker with send_message. Keep the returned turn IDs.
+3. Test the disputed assumption where possible. Resolve by evidence, not votes. State the decision, rejected alternatives and remaining uncertainty. Stop if the user requested advice only.
+
+## Delivery
+
+1. Ask a read-only manager to turn the goal into bounded work and explicit checks when the scope needs decomposition. Review the plan before assigning work.
+2. Give the developer one bounded change and its checks. Use workspace-write only with user authorization. For isolated work use worktree and record its actual path and branch. That checkout begins at HEAD. If uncommitted changes matter, stay in the original workspace. Do not merge, publish or deploy without authorization.
+3. Start a verifier and a reviewer in fresh sessions on the exact resulting checkout. The verifier reports pass, fail or unverified against each criterion with commands and results. The reviewer checks the diff for defects and regressions with file and line evidence. Use read-only for inspection. Run tests yourself if the worker lacks permission or the checks require writes.
+4. Send confirmed failures to the developer's latest completed turn. Recheck affected criteria and the revised diff. If the same issue persists, investigate the cause and change the approach. Stop when blocked by unavailable access or an unresolved user decision.
+5. Verify the integrated diff and run the complete applicable checks. Report what changed, what passed, unresolved risks and any retained worktrees. Never treat a completed job as proof the change passed.
+
+If interrupted, cancel active jobs when requested and record the latest job IDs, checkout paths, completed checks and remaining work. On restart use get_agent before repeating work. A failed or cancelled turn may have changed files.

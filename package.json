@@ -13,5 +13,9 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=2 tests/*.test.mjs"
-  }
+  },
+  "bin": {
+    "delegate": "plugins/delegate/src/cli.mjs"
+  },
+  "license": "MIT"
 }

@@ -16,11 +16,11 @@ function tool(name,description,properties={},required=[]) {
 
 tool('list_agents','Check installed local coding CLIs and versions.')
 tool('spawn_agent','Start a background worker. Default read-only. Only use write modes with explicit user authorization.',
-  {cwd,agent:{...string,enum:agents},task:string,mode:{...string,enum:['read-only','workspace-write','worktree']},model:string,effort:string,timeout:seconds},
+  {cwd,agent:{...string,enum:agents},task:string,mode:{...string,enum:['read-only','workspace-write','worktree']},model:string,effort:string,team:string,role:string,timeout:seconds},
   ['cwd','agent','task'])
-tool('get_agent','Read job progress and final answer, or list project jobs if id is omitted.',{cwd,id:string},['cwd'])
+tool('get_agent','Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team.',{cwd,id:string,team:string},['cwd'])
 tool('wait_agent','Wait up to timeout seconds for jobs. Defaults to 30 seconds.',{cwd,ids:{type:'array',items:string,minItems:1},timeout:seconds},['cwd','ids'])
-tool('send_message','Continue a completed worker session. Returns a new job ID.',{cwd,id:string,task:string,timeout:seconds},['cwd','id','task'])
+tool('send_message','Continue the latest terminal job with a native session ID. Returns a new job ID.',{cwd,id:string,task:string,timeout:seconds},['cwd','id','task'])
 tool('cancel_agent','Request termination of a job and its worker group.',{cwd,id:string},['cwd','id'])
 
 function validate(schema,value) {
@@ -43,8 +43,9 @@ async function call({name,arguments:a={}},signal) {
     wait_agent:['wait',...(a.ids ?? [])],cancel_agent:['cancel',a.id]
   }[name]
   for (const id of [a.id,...(a.ids ?? [])]) if (id?.startsWith('-')) throw Error('Invalid job ID')
-  for (const key of ['mode','model','effort','timeout']) if (a[key] !== undefined) args.push('--'+key+'='+a[key])
+  for (const key of ['mode','model','effort','timeout','team','role']) if (a[key] !== undefined) args.push('--'+key+'='+a[key])
   if (a.task) args.push('-')
+  args.push('--json')
   const promise = run(process.execPath,[join(import.meta.dirname,'cli.mjs'),...args],{cwd:a.cwd,signal})
   promise.child.stdin.on('error',error => {
     if (error.code !== 'EPIPE') promise.child.kill()
