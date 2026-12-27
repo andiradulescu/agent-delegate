@@ -22,7 +22,7 @@ import { prepare, publish } from './monitor.mjs'
 import { catalog } from './doctor.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.6.0-alpha.3'
+const version = '0.6.0-alpha.4'
 const string = { type: 'string', minLength: 1 }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
 const cwd = {
