@@ -79,6 +79,13 @@ async function main() {
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
     throw Error('Expected positive integer seconds')
+  if (action === 'watch' && values.subscription) {
+    if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+    const { monitor } = await import('./monitor.mjs')
+    const message = await monitor(values.subscription)
+    if (message) console.log(values.json ? JSON.stringify({ message }) : message)
+    return
+  }
   const jobs = await import('./jobs.mjs')
   let output
   switch (action) {
@@ -97,8 +104,8 @@ async function main() {
     case 'watch': {
       const ids = [id, ...rest]
       const policy = values.policy ?? (rest.length ? 'when-all-finished' : 'on-completion')
-      const subscription = values.subscription ?? (await jobs.watch(ids, policy)).id
-      const message = subscription && (await jobs.listen(subscription))
+      const subscription = (await jobs.watch(ids, policy)).id
+      const message = subscription && (await jobs.listen(subscription))?.message
       if (message) console.log(values.json ? JSON.stringify({ message }) : message)
       return
     }

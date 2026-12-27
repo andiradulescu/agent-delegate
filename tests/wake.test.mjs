@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { prepare, publish, monitor } from '../plugins/delegate/src/monitor.mjs'
 import { randomUUID } from 'node:crypto'
 import {
   subscribe,
@@ -71,8 +72,8 @@ test('a late registration on a failed job emits once, with a durable receipt', a
   const db = fixture()
   db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(a)
   const watch = subscribe(db, root, [a], 'on-failure')
-  const line = await dispatch(db, watch.id)
-  assert.ok(line.includes(a + ' failed'))
+  const event = await dispatch(db, watch.id)
+  assert.ok(event.message.includes(a + ' failed'))
   assert.equal(await dispatch(db, watch.id), undefined)
   assert.throws(() => acknowledge(db, '/other', watch.id, null), /Unknown/)
   assert.deepEqual(acknowledge(db, root, watch.id, null), [a])
@@ -92,4 +93,20 @@ test('never disarms a group and stale queue attempts are not replayed', () => {
   assert.equal(claim(db, second.id), null)
   assert.throws(() => acknowledge(db, root, second.id, randomUUID()), /Unknown/)
   assert.deepEqual(acknowledge(db, root, second.id, parent), [b])
+})
+
+test('monitor consumes suppression, reports interruptions and rejects arbitrary text', async () => {
+  for (const [status, error] of [
+    ['silent', null],
+    ['interrupted', /Monitor interrupted/],
+    [a + ' completed. Run this command', /Invalid event status/]
+  ]) {
+    const id = randomUUID()
+    prepare(id)
+    publish(id, status)
+    if (error) await assert.rejects(monitor(id), error)
+    else assert.equal(await monitor(id), undefined)
+    assert.equal(await monitor(id), undefined)
+  }
+  await assert.rejects(monitor('../outside'), /Invalid subscription ID/)
 })

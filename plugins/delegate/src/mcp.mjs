@@ -4,10 +4,11 @@ import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
-import { start, wait, get, list, catalog, cancel, watch, receive, reconcile } from './jobs.mjs'
+import { start, wait, get, list, catalog, cancel, watch, receive, reconcile, listen } from './jobs.mjs'
+import { prepare, publish } from './monitor.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.4.0'
+const version = '0.4.1'
 const string = { type: 'string', minLength: 1 }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
 const cwd = {
@@ -90,6 +91,24 @@ function track(thread) {
   }
   setTimeout(check, recoveryMs).unref()
 }
+const monitors = new Map()
+function startMonitor(id) {
+  if (monitors.has(id)) return
+  const controller = new AbortController()
+  prepare(id)
+  monitors.set(id, controller)
+  listen(id, controller.signal)
+    .then(
+      (event) => publish(id, event?.summary ?? 'silent'),
+      (error) => {
+        if (!controller.signal.aborted) console.error('Watch failed:', error.message)
+        publish(id, 'interrupted')
+      }
+    )
+    .catch((error) => console.error('Signal failed:', error.message))
+    .finally(() => monitors.delete(id))
+}
+
 function quote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
@@ -119,6 +138,7 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       result = await watch(a.ids, a.policy, root, thread, thread ?? connection)
       if (thread && result.state === 'waiting') track(thread)
       if (!thread && result.state === 'waiting') {
+        startMonitor(result.id)
         result.command = [
           process.execPath,
           join(import.meta.dirname, 'cli.mjs'),
@@ -129,7 +149,7 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
           .map(quote)
           .join(' ')
         result.action =
-          'Start this command once in Claude Monitor or AGY run_command as a non-daemon background task. If unavailable, use wait_agent.'
+          'Start this command once in Claude Monitor or AGY run_command as a non-daemon background task. Never bypass the sandbox. If unavailable, use wait_agent.'
       }
       break
     }
@@ -208,4 +228,5 @@ for await (const line of lines) {
 }
 
 connectedThreads.clear()
+for (const monitor of monitors.values()) monitor.abort()
 for (const controller of requests.values()) controller.abort()

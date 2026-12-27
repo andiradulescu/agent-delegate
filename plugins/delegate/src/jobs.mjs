@@ -291,15 +291,15 @@ function watchState(id) {
   return row.state
 }
 
-export async function listen(id) {
+export async function listen(id, signal) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   if (!db.prepare('SELECT id FROM watches WHERE id=? AND thread IS NULL').get(id))
     throw Error('Unknown monitor subscription')
   while (watchState(id) === 'waiting') {
     recover()
-    const line = await dispatch(db, id)
-    if (line) return line
-    if (watchState(id) === 'waiting') await sleep(pollMs)
+    const event = await dispatch(db, id)
+    if (event) return event
+    if (watchState(id) === 'waiting') await sleep(pollMs, undefined, { signal })
   }
 }
 

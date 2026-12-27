@@ -9,6 +9,7 @@ Use this for authorized work that should continue after the current turn. Keep t
 
 ## Host instructions
 
+- Leave workspace trust decisions to the user. Never edit trust settings or bypass a sandbox to run a monitor. If the host blocks the command, use wait_agent. Keep the MCP connection open for command-based watches.
 - Codex queues a turn automatically when watch_agent succeeds without a command. Do not manually send a second message.
 - In interactive Claude Code run the exact returned command once with Monitor. Keep it alive for the worker deadline. A running session is required.
 - In interactive AGY use run_command with the returned command, IsDaemon false and WaitMsBeforeAsync 500. Check immediate output if it finishes synchronously. Otherwise keep the native task ID and let task completion wake you. If the notification omits stdout, use manage_task to inspect that task. If the command is unavailable, use a one-shot schedule to recheck the saved IDs only when supported and requested, or wait_agent.

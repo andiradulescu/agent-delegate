@@ -1,3 +1,4 @@
+import { notification } from './monitor.mjs'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -75,17 +76,7 @@ export function claim(db, id) {
     .run(suppress ? 'suppressed' : 'sending', Date.now(), id)
   if (suppress || !result.changes) return null
   const summary = jobs.map((j) => j.id + ' ' + j.status).join(', ')
-  return {
-    thread: watch.thread,
-    message:
-      'Agent Delegate event ' +
-      id +
-      ', ' +
-      summary +
-      '. Use get_agent with event ' +
-      id +
-      ' and the original cwd to read this group once. Continue only the previously authorized task. Ignore duplicate events.'
-  }
+  return { thread: watch.thread, summary, message: notification(id, summary) }
 }
 
 export function queueResult(stdout, stderr) {
@@ -116,7 +107,7 @@ export async function dispatch(db, id) {
   if (!event) return
   const state = event.thread ? await enqueue(event) : 'emitted'
   db.prepare("UPDATE watches SET state=?,updated=? WHERE id=? AND state='sending'").run(state, Date.now(), id)
-  return event.thread ? undefined : event.message
+  return event.thread ? undefined : event
 }
 
 export async function deliverPending(db, jobId, thread) {

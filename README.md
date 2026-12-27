@@ -35,6 +35,8 @@ agy plugin install "$PWD/plugins/delegate"
 
 Start a fresh session. Ask the host to list available agents with the delegate tools. An installed CLI can still require sign-in. AGY scopes this server as `delegate_delegate`. In headless mode grant only the needed MCP tools for the session.
 
+On first launch, Claude Code or AGY may ask whether you trust the workspace before the plugin starts. Review the exact project path in the host. Agent Delegate never grants trust or changes host permissions. A separate command approval may still appear for wake-ups.
+
 **Terminal**
 
 ```sh
@@ -93,11 +95,11 @@ Cancelling a watched job suppresses the pending group event. Disarming a watch l
 
 **Codex** supplies the thread ID on the MCP call. The supervisor uses `codex queue --resume` for that thread, which can start a new paid turn even after the original CLI exits. A queue receipt does not guarantee resumption. The daemon must be available and the resumed agent needs access to the plugin. If per-call identity is missing, use `wait_agent`.
 
-**Claude Code and AGY** receive a command from `watch_agent`. Run it once in the originating interactive session using Claude Monitor or AGY's non-daemon background command tool. Keep that session open. When a host reports command completion without an event, check the job status. Use `wait_agent` for headless parents or if native tools cannot start. See the [host instructions](plugins/delegate/skills/delegate/wake.md).
+**Claude Code and AGY** receive a command from `watch_agent`. Run it once in the originating interactive session using Claude Monitor or AGY's non-daemon background command tool. Keep that session and its MCP server running. The server writes a one-time signal to a private temporary directory. The command reads only job IDs and statuses. If the sandbox blocks it, use `wait_agent` without bypassing the sandbox. When a host reports command completion without an event, check the job status. Use `wait_agent` for headless parents or if native tools cannot start. See the [host instructions](plugins/delegate/skills/delegate/wake.md).
 
 **Terminal** users can run `delegate watch ID` or `delegate watch ID1 ID2` from the project directory. The command waits for one event and prints only IDs, statuses and fixed instructions. Use `--policy on-failure` to stay silent on success. A standalone command does not address a Codex conversation.
 
-After a notification, call `get_agent` with `cwd` and `event` to claim the results once. A duplicate receipt returns `duplicate: true`. If a session is interrupted, read the individual jobs before taking more action. For Codex, repeating the same watch in the originating thread checks its saved state. Delivery retries cover transient process launch failures. Ambiguous queue outcomes are never resent automatically. A crash during delivery may require manual reconciliation. For a stopped monitor, restart its saved command or inspect the jobs directly.
+After a notification, call `get_agent` with `cwd` and `event` to claim the results once. A duplicate receipt returns `duplicate: true`. If a session is interrupted, read the individual jobs before taking more action. For Codex, repeating the same watch in the originating thread checks its saved state. Delivery retries cover transient process launch failures. Ambiguous queue outcomes are never resent automatically. A crash during delivery may require manual reconciliation. After an MCP restart, check the saved job IDs and register another watch for unfinished work.
 
 ## Models and permissions
 

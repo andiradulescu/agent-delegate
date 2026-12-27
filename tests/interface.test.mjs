@@ -127,7 +127,8 @@ test('watch command survives MCP restart, discloses only status and returns the 
   assert.throws(() => call('watch_agent', { ...opts, threadId: 'untrusted' }), /Invalid/)
   const watch = call('watch_agent', opts)
   assert.ok(watch.command.includes(watch.id))
-  const line = run('cli', ['watch', '--subscription', watch.id])
+  // A sandboxed monitor cannot open the jobs database or create a home directory.
+  const line = run('cli', ['watch', '--subscription', watch.id], '', { HOME: resolve('package.json') })
   assert.equal(line.status, 0)
   assert.ok(line.stdout.includes(job.id + ' failed'))
   assert.doesNotMatch(line.stdout, /private worker task|ENOENT/)
