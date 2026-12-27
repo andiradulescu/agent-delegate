@@ -16,12 +16,14 @@ const help = `Agent Delegate · local coding agents
   delegate result <id>                    Read progress or the final answer
   delegate cleanup <id> [--apply]       Preview or remove an integrated worktree, keeping its branch
   delegate check <id>                   Check implementation evidence and integration blockers
+  delegate steer <id> [--request-id ID] <task>  Correct an active steerable turn
   delegate send <id> [--queue] <task>     Continue now or after success in background
   delegate wait <id> [id...]              Wait up to 30 seconds for results
   delegate watch <id> [id...]            Print a single completion event
   delegate cancel <id>                    Request cancellation
 
 Run options
+  --steerable      Enable live corrections for a fresh read-only Codex job
   --model ID       Native model or alias (omit for the worker default)
   --effort LEVEL   Passed to the harness unchanged
   --mode MODE      read-only (default), workspace-write or worktree
@@ -97,6 +99,8 @@ async function main() {
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
+      steerable: { type: 'boolean' },
+      'request-id': { type: 'string' },
       queue: { type: 'boolean' },
       apply: { type: 'boolean' },
       follow: { type: 'boolean' },
@@ -120,7 +124,8 @@ async function main() {
     cancel: [],
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
-    run: [...strings, 'background', 'criterion'],
+    steer: ['request-id'],
+    run: [...strings, 'steerable', 'background', 'criterion'],
     send: ['timeout', 'background', 'queue']
   }
   if (!Object.hasOwn(flags, action)) throw Error('Unknown command. Run delegate --help')
@@ -287,6 +292,12 @@ async function main() {
     default: {
       const piped = (!rest.length && !process.stdin.isTTY) || (rest.length === 1 && rest[0] === '-')
       const task = piped ? await text(process.stdin) : rest.join(' ')
+      if (action === 'steer') {
+        output = await jobs.steer(id, task, values['request-id'])
+        if (output.status !== 'accepted') process.exitCode = 1
+        if (!values.json) return console.log(display(output) + '  request ' + output.requestId)
+        break
+      }
       if (action === 'send' && !task.trim()) throw Error('A follow-up task is required')
       const options = { ...values, task, timeout, criteria: values.criterion }
       if (action === 'run') options.agent = id

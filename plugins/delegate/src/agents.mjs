@@ -1,3 +1,4 @@
+import { steeringHome, steeringSession } from './steering.mjs'
 import { taskWithCriteria } from './criteria.mjs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,6 +13,8 @@ export function invocation(options, task) {
   if (!task?.trim()) throw Error('A task is required')
   if (session !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(session)) throw Error('Invalid session')
   const read = mode === 'read-only'
+  if (options.steerable && (agent !== 'codex' || !read || session))
+    throw Error('Steering requires a fresh read-only Codex job')
   const args = []
   let input = taskWithCriteria(task, options)
   if (agent === 'claude') {
@@ -55,6 +58,8 @@ export function invocation(options, task) {
     args.push('--settings', JSON.stringify(settings))
     if (session) args.push('--conversation', session)
     input = JSON.stringify({ event: 'user', message: { content: input } }) + '\n'
+  } else if (options.steerable) {
+    args.push('app-server', '--stdio', '--disable', 'apps', '--disable', 'multi_agent', '--disable', 'hooks')
   } else {
     args.push(
       'exec',
@@ -74,10 +79,10 @@ export function invocation(options, task) {
   ]) {
     if (value !== undefined) {
       if (typeof value !== 'string' || !value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
-      args.push(flag, value)
+      if (!options.steerable) args.push(flag, value)
     }
   }
-  if (agent === 'codex') {
+  if (agent === 'codex' && !options.steerable) {
     if (session) args.push('resume', session)
     args.push('-')
   }
@@ -148,12 +153,13 @@ function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, { signal, progress, onSpawn } = {}) {
+export async function execute(options, task, { signal, progress, onSpawn, active } = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const { args, input } = invocation(options, task)
   const env = { ...process.env, DELEGATE_CHILD: '1' }
   delete env.CLAUDECODE
+  if (options.steerable || options.steeringSession) env.CODEX_HOME = steeringHome()
   const port = env.DELEGATE_OTLP_PORT
   if (port) {
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
@@ -189,10 +195,10 @@ export async function execute(options, task, { signal, progress, onSpawn } = {})
       )
   }
   const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
-  return runChild(child, input, { signal, progress, onSpawn })
+  return runChild(child, input, { signal, progress, onSpawn, active, job: options })
 }
 
-export async function runChild(child, input, { signal, progress, onSpawn } = {}) {
+export async function runChild(child, input, { signal, progress, onSpawn, active, job } = {}) {
   const state = {}
   let groupExited,
     diagnostic = '',
@@ -245,6 +251,11 @@ export async function runChild(child, input, { signal, progress, onSpawn } = {})
   child.stderr.setEncoding('utf8').on('data', (data) => {
     diagnostic = (diagnostic + data).slice(-diagnosticLimit)
   })
+  function emit(event) {
+    consume(state, event)
+    progress?.(event.type || event.event, state.session, event)
+  }
+  const session = job?.steerable && steeringSession(job, input, child.stdin, emit, stop, active)
   createInterface({ input: child.stdout }).on('line', (line) => {
     if (!line.trim() || failure) return
     let event
@@ -255,8 +266,8 @@ export async function runChild(child, input, { signal, progress, onSpawn } = {})
       return
     }
     try {
-      consume(state, event)
-      progress?.(event.type || event.event, state.session, event)
+      if (session) session.receive(event)
+      else emit(event)
     } catch (error) {
       stop(error)
     }
@@ -264,7 +275,8 @@ export async function runChild(child, input, { signal, progress, onSpawn } = {})
   try {
     try {
       if (child.pid) onSpawn?.(child.pid)
-      child.stdin.end(input)
+      if (session) session.start()
+      else child.stdin.end(input)
     } catch (error) {
       stop(error)
     }
@@ -278,6 +290,7 @@ export async function runChild(child, input, { signal, progress, onSpawn } = {})
     }
     return state
   } finally {
+    session?.close()
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
   }

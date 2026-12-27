@@ -6,6 +6,7 @@ import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
 import {
   start,
+  steer,
   wait,
   get,
   check,
@@ -49,6 +50,11 @@ tool(
     agent: { ...string, enum: agents },
     task: string,
     mode: { ...string, enum: ['read-only', 'workspace-write', 'worktree'] },
+    steerable: {
+      type: 'boolean',
+      description:
+        'Opt in to live steering for a fresh read-only Codex job. Requires separate Codex login in ~/.agent-delegate/codex.'
+    },
     model: string,
     effort: string,
     team: string,
@@ -90,6 +96,12 @@ tool(
   'send_message',
   'Continue the latest terminal job or set queue to true for one follow-up after the active turn succeeds. Returns a new job ID.',
   { cwd, id: string, task: string, timeout: seconds, queue: { type: 'boolean' } },
+  ['cwd', 'id', 'task']
+)
+tool(
+  'steer_agent',
+  'Correct a running steerable Codex job. Acceptance does not guarantee compliance. Never retry unknown delivery automatically.',
+  { cwd, id: string, task: string, requestId: string },
   ['cwd', 'id', 'task']
 )
 tool('cancel_agent', 'Request termination of a job and its worker group.', { cwd, id: string }, ['cwd', 'id'])
@@ -222,6 +234,9 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       break
     case 'spawn_agent':
       result = await start(a, null, root)
+      break
+    case 'steer_agent':
+      result = await steer(a.id, a.task, a.requestId, root, signal)
       break
     case 'send_message':
       result = await start(a, a.id, root)

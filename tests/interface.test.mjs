@@ -22,6 +22,9 @@ test('CLI validates usage before launching workers', (t) => {
   const run = fixture(t)
   assert.match(run('cli', ['--help']).stdout, /delegate send/)
   for (const [args, expected] of [
+    [['run', 'agy', '--steerable', 'test'], /read-only Codex/],
+    [['run', 'codex', '--mode', 'workspace-write', '--steerable', 'test'], /read-only Codex/],
+    [['steer', 'missing', 'test'], /Unknown job/],
     [['cancel'], /job ID/],
     [['result'], /job ID/],
     [['wait'], /job ID/],
@@ -86,6 +89,7 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
       'get_agent',
       'wait_agent',
       'send_message',
+      'steer_agent',
       'cancel_agent',
       'watch_agent',
       'check_agent',

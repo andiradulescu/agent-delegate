@@ -35,6 +35,7 @@ function outcome(failed, diagnostic) {
 
 export function activity(e) {
   const events = []
+  if (e.type === 'steering.ready') events.push({ kind: 'steering-ready' })
   const tool = (kind, name) => events.push({ kind, tool: category(name) })
   if (e.type === 'assistant' && Array.isArray(e.message?.content)) {
     for (const block of e.message.content) if (block.type === 'tool_use') tool('tool-started', block.name)

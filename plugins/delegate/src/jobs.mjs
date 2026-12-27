@@ -1,3 +1,4 @@
+import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
 import {
@@ -59,11 +60,12 @@ function update(id, status, output) {
 function recover() {
   for (const row of db
     .prepare(
-      "SELECT id,owner,updated,event,json_extract(options,'$.processGroup') AS pgid FROM jobs WHERE status IN ('queued','running','cancelling')"
+      "SELECT id,owner,updated,event,json_extract(options,'$.steerable') AS steerable,json_extract(options,'$.processGroup') AS pgid FROM jobs WHERE status IN ('queued','running','cancelling')"
     )
     .all()) {
     if (Date.now() - row.updated < staleMs) continue
     if (processPresent(row.owner)) continue
+    if (row.steerable) removeOrphanSocket(row.id)
     if (processPresent(-row.pgid) || processPresent(-row.owner)) {
       if (row.event !== 'supervisor-lost')
         db.prepare(
@@ -296,7 +298,20 @@ function checkCleanup({ cwd, mode }) {
 
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
-  { agent, task, mode = 'read-only', model, effort, team, role, inspect, criteria, queue, timeout = 1800 },
+  {
+    agent,
+    task,
+    mode = 'read-only',
+    model,
+    effort,
+    team,
+    role,
+    inspect,
+    criteria,
+    queue,
+    steerable,
+    timeout = 1800
+  },
   parent = null,
   root = current
 ) {
@@ -306,6 +321,7 @@ export async function start(
   if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
   let cwd = root,
     revision,
+    steeringSession,
     session
   if (parent) {
     const prior = get(parent, root)
@@ -317,6 +333,7 @@ export async function start(
       throw Error('Wait for a terminal job with a native session ID')
     }
     ;({ agent, mode, model, effort, cwd, session, team, role, inspect, criteria } = prior)
+    steeringSession = prior.steerable || prior.steeringSession
     if (queue) session = undefined
   }
   if (inspect) {
@@ -349,6 +366,8 @@ export async function start(
     inspect,
     revision,
     queue,
+    steerable,
+    steeringSession,
     criteria
   }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
@@ -426,6 +445,11 @@ export async function start(
     throw error
   }
   return get(id, root)
+}
+
+export function steer(id, task, requestId, root = current, signal) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  return sendCorrection(lookup(id, root), task, requestId, signal)
 }
 
 export function cancel(id, root = current) {
@@ -540,7 +564,12 @@ export async function supervise(id, task) {
         .run(pid, Date.now(), id, process.pid)
       if (!result.changes) throw Error('Worker no longer owns this job')
     }
-    const answer = await execute(job, task, { signal: controller.signal, progress, onSpawn })
+    const answer = await execute(job, task, {
+      signal: controller.signal,
+      progress,
+      onSpawn,
+      active: () => !controller.signal.aborted && !cancelled()
+    })
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     if (before) Object.assign(answer, delivery(job.cwd, before))
     update(id, 'completed', answer)
