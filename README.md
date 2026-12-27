@@ -80,6 +80,20 @@ If a supervisor disappears and a worker group still exists, the job shows `super
 
 Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run claude -`. The default worker deadline is 1,800 seconds. A wait returns current state after 30 seconds and leaves unfinished jobs running. Override either with `--timeout SECONDS`. The CLI exits nonzero for failed or cancelled results and incomplete waits.
 
+## Following a job
+
+```sh
+delegate status JOB_ID
+delegate logs JOB_ID --follow
+delegate logs JOB_ID --json
+```
+
+Status shows the latest activity. Logs begin at the first recorded event. Add `--follow` to continue until the job ends. Ctrl-C stops the viewer and leaves the worker running. JSON logs emit one object per line. Use `delegate result JOB_ID` for the final answer or failure.
+
+For MCP, call `get_agent` with `cwd`, `id` and `after: 0`. Each response includes status, the latest event and up to 100 events. Use the last returned `events` entry's `seq` as the next cursor. Drain pages while `more` is true. When `active` is false and no pages remain, the log is complete.
+
+The local job database records lifecycle transitions, tool categories, reported failures and token counts when available. It excludes prompts, arguments, file contents and answers from the activity log. Results remain separately accessible. Historical jobs have no backfilled events. Hosts report tool failures and cached tokens differently. Counts are provider reports and do not determine cost.
+
 ## Waking a parent
 
 > Ask AGY to implement the fix in a worktree. Wake this conversation when it finishes, inspect the diff and run the acceptance checks.

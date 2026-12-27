@@ -1,3 +1,4 @@
+import { setupProgress, latest, page } from './progress.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync } from 'node:fs'
@@ -28,6 +29,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
     WHERE status IN ('queued','running','cancelling')`)
 
 setup(db)
+const record = setupProgress(db)
 
 function update(id, status, output) {
   // A concurrent cancellation wins until the terminal update commits.
@@ -84,6 +86,46 @@ export function get(id, root = current) {
   const row = db.prepare('SELECT * FROM jobs WHERE id=? AND root=?').get(id, root)
   if (!row) throw Error('Unknown job in this project')
   return unpack(row)
+}
+
+export function status(id, root = current) {
+  recover()
+  const row = db
+    .prepare('SELECT id,status,created,updated,options FROM jobs WHERE id=? AND root=?')
+    .get(id, root)
+  if (!row) throw Error('Unknown job in this project')
+  const { agent, mode, model, role, team } = JSON.parse(row.options)
+  return {
+    id,
+    status: row.status,
+    agent,
+    mode,
+    model,
+    role,
+    team,
+    created: row.created,
+    updated: row.updated,
+    latest: latest(db, id)
+  }
+}
+
+export function logs(id, after, root = current) {
+  const job = status(id, root)
+  return { ...job, active: active.includes(job.status), ...page(db, id, after) }
+}
+
+export async function* follow(id, live) {
+  let after = 0
+  while (true) {
+    const batch = logs(id, after)
+    for (const entry of batch.events) {
+      yield entry
+      after = entry.seq
+    }
+    if (batch.more) continue
+    if (!live || !batch.active) return
+    await sleep(pollMs)
+  }
 }
 
 export function list(team, root = current) {
@@ -275,7 +317,8 @@ export async function supervise(id, task) {
       })
     }
     let previous
-    const progress = (event, session) => {
+    const progress = (event, session, raw) => {
+      record(id, raw)
       if (!event || (event === previous && session === job.session)) return
       previous = event
       if (session) job.session = session

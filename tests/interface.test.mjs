@@ -164,3 +164,44 @@ test('two competing listeners share one delivery across processes', async (t) =>
   assert.equal(deliveries.filter((r) => r.stdout.includes(job.id)).length, 1)
   assert.ok(deliveries.every((r) => !r.stderr))
 })
+
+test('CLI follows the lifecycle to failure and MCP resumes after the last seen event', (t) => {
+  const run = fixture(t)
+  const job = JSON.parse(run('cli', ['run', 'agy', '--json', '--background', 'private task']).stdout)
+  const logs = run('cli', ['logs', job.id, '--json', '--follow'])
+  assert.equal(logs.stderr, '')
+  assert.equal(logs.status, 0)
+  const rows = logs.stdout.trim().split('\n').map(JSON.parse)
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['queued', 'running', 'failed']
+  )
+  assert.doesNotMatch(logs.stdout, /private task|ENOENT/)
+  const status = JSON.parse(run('cli', ['status', job.id, '--json']).stdout)
+  assert.equal(status.status, 'failed')
+  assert.deepEqual(status.latest, rows.at(-1))
+  assert.ok(!('result' in status) && !('error' in status))
+  function read(args) {
+    const request = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_agent', arguments: { cwd: job.cwd, id: job.id, ...args } }
+    }
+    const response = run('mcp', [], JSON.stringify(request) + '\n')
+    assert.equal(response.stderr, '')
+    return JSON.parse(response.stdout).result
+  }
+  const page = JSON.parse(read({ after: rows[0].seq }).content[0].text)
+  assert.deepEqual(page.events, rows.slice(1))
+  assert.equal(page.active, false)
+  assert.equal(page.more, false)
+  assert.deepEqual(JSON.parse(read({ after: rows.at(-1).seq }).content[0].text).events, [])
+  for (const args of [
+    { after: -1 },
+    { after: 0, team: 'x' },
+    { after: 0, cwd: process.cwd() },
+    { after: 0, id: undefined }
+  ])
+    assert.equal(read(args).isError, true)
+})

@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
-import { start, wait, get, list, catalog, cancel, watch, receive, reconcile, listen } from './jobs.mjs'
+import { start, wait, get, list, catalog, cancel, logs, watch, receive, reconcile, listen } from './jobs.mjs'
 import { prepare, publish } from './monitor.mjs'
 import { agents } from './agents.mjs'
 
@@ -44,8 +44,14 @@ tool(
 )
 tool(
   'get_agent',
-  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team. Pass event alone with cwd to acknowledge and retrieve a wake group once.',
-  { cwd, id: string, team: string, event: string },
+  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team. Pass id and after (start at 0) to get status and a page of activity without answer text. Resume after the last seq. Pass event alone with cwd to acknowledge and retrieve a wake group once.',
+  {
+    cwd,
+    id: string,
+    team: string,
+    event: string,
+    after: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+  },
   ['cwd']
 )
 tool(
@@ -163,6 +169,11 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       result = await start(a, a.id, root)
       break
     case 'get_agent':
+      if (a.after !== undefined) {
+        if (!a.id || a.team || a.event) throw Error('Pass after with cwd and id only')
+        result = logs(a.id, a.after, root)
+        break
+      }
       if (a.event && (a.id || a.team)) throw Error('Pass event with cwd only')
       result = a.event
         ? receive(root, a.event, parentThread(client, _meta))

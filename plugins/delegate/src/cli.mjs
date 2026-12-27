@@ -7,6 +7,8 @@ const help = `Agent Delegate · local coding agents
   delegate agents                         Check installed CLIs
   delegate run <agent> <task>             Run claude, codex or agy
   delegate list [--team NAME]             Show jobs in this project
+  delegate status <id>                    Show current status and latest activity
+  delegate logs <id> [--follow]           Show activity without task or result text
   delegate result <id>                    Read progress or the final answer
   delegate send <id> <task>               Continue the latest turn
   delegate wait <id> [id...]              Wait up to 30 seconds for results
@@ -37,6 +39,18 @@ function display(job) {
   return [title, job.mode === 'worktree' ? job.cwd : null, job.error || job.result].filter(Boolean).join('\n')
 }
 
+function formatEvent(entry) {
+  return [
+    new Date(entry.time).toISOString(),
+    entry.kind,
+    entry.tool,
+    entry.inputTokens !== undefined ? 'input=' + entry.inputTokens : null,
+    entry.outputTokens !== undefined ? 'output=' + entry.outputTokens : null
+  ]
+    .filter(Boolean)
+    .join('  ')
+}
+
 async function main() {
   const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
   const {
@@ -47,6 +61,7 @@ async function main() {
       policy: { type: 'string' },
       subscription: { type: 'string' },
       ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
+      follow: { type: 'boolean' },
       background: { type: 'boolean' },
       json: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }
@@ -57,6 +72,8 @@ async function main() {
   const flags = {
     agents: [],
     list: ['team'],
+    status: [],
+    logs: ['follow'],
     result: [],
     cancel: [],
     wait: ['timeout'],
@@ -75,7 +92,8 @@ async function main() {
     if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
     throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
-  if (['result', 'cancel'].includes(action) && rest.length) throw Error('Expected one job ID')
+  if (['result', 'cancel', 'logs', 'status'].includes(action) && rest.length)
+    throw Error('Expected one job ID')
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
     throw Error('Expected positive integer seconds')
@@ -95,6 +113,17 @@ async function main() {
     case 'list':
       output = jobs.list(values.team)
       break
+    case 'status':
+      output = jobs.status(id)
+      if (!values.json)
+        return console.log(
+          display(output) + '  ' + output.mode + (output.latest ? '\n' + formatEvent(output.latest) : '')
+        )
+      break
+    case 'logs':
+      for await (const entry of jobs.follow(id, values.follow))
+        console.log(values.json ? JSON.stringify(entry) : formatEvent(entry))
+      return
     case 'result':
       output = jobs.get(id)
       break
