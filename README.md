@@ -76,6 +76,14 @@ Delegate records the Git baseline and final revision for each successful write t
 
 Delegate compares HEAD, staging state and Git-visible dirty and untracked files across the checkout at inspection start, finish and result retrieval. A mismatch invalidates the assessment. The raw answer remains available as history. These checks do not lock the checkout, cover ignored files or detect changes undone between checks.
 
+### Rechecking a fix
+
+Run `delegate check JOB_ID` on the latest **developer** turn. With MCP, pass its ID and the original project directory to `check_agent`. Each check shows current verifier evidence and earlier failed inspection IDs from the same developer session. Use `delegate result ID --json` to read a historical report.
+
+After a fix, start fresh inspections with the new developer ID. Missing evidence counts as unverified. Any current failure takes precedence over a pass. An active inspection blocks the check. A failed or cancelled inspection remains visible and needs a completed inspection in the same role. Read free-form reviews yourself. Delegate cannot decide whether their findings are resolved.
+
+The CLI exits nonzero for blockers. For worktrees it also checks that both checkouts are clean, the original HEAD still matches the starting commit and the worktree has commits descending from that base. A clean report covers those checks only. Inspect the diff, run integration tests and obtain authorization before merging. The command never merges or removes files.
+
 ### Commands
 
 | MCP tool | CLI | Purpose |
@@ -83,6 +91,7 @@ Delegate compares HEAD, staging state and Git-visible dirty and untracked files 
 | `list_agents` | `delegate agents` | Probe installed CLI versions |
 | `spawn_agent` | `delegate run AGENT --background "task"` | Start a worker |
 | `get_agent` | `delegate result ID` or `delegate list` | Read progress, results or team history |
+| `check_agent` | `delegate check ID` | Check developer evidence and integration blockers |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
 | `send_message` | `delegate send ID "task"` | Continue a session |
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
