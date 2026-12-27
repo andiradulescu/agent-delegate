@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -84,4 +85,28 @@ test('non-Git ancestor overlap blocks writers in both directions and permits rea
     assert.match(cli(second, 'run', 'claude', 'check').stdout, /ENOENT/)
     db.prepare('DELETE FROM jobs WHERE id=?').run(id)
   }
+})
+
+test('recovery reserves a lost supervisor’s checkout until its detached harness exits', async (t) => {
+  const { home, cli, reserve } = fixture(t)
+  const supervisor = spawnSync(process.execPath, ['-e', ''])
+  assert.equal(supervisor.status, 0)
+  const harness = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { detached: true })
+  const exited = once(harness, 'exit')
+  t.after(() => harness.stdin.end())
+  await once(harness, 'spawn')
+  const id = reserve(home, 'workspace-write', supervisor.pid, 0, { processGroup: harness.pid })
+  const read = () => JSON.parse(cli(home, 'result', id, '--json').stdout)
+  assert.equal(read().status, 'running')
+  assert.ok(!('processGroup' in read()))
+  assert.equal(read().event, 'supervisor-lost')
+  assert.match(cli(home, 'run', 'claude', 'check').stderr, /other jobs in this checkout/)
+  assert.equal(JSON.parse(cli(home, 'cancel', id, '--json').stdout).status, 'cancelling')
+  assert.equal(read().status, 'cancelling')
+  assert.equal(harness.exitCode, null)
+  harness.stdin.end()
+  await exited
+  assert.equal(read().status, 'failed')
+  assert.match(read().error, /Inspect the workspace/)
+  assert.match(cli(home, 'run', 'claude', 'check').stdout, /ENOENT/)
 })

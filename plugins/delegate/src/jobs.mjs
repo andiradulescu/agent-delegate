@@ -38,13 +38,34 @@ function update(id, status, output) {
   )
 }
 
+// A stale process group number is evidence against releasing a checkout, never authority to kill it.
+function processPresent(pid) {
+  if (!pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error.code === 'ESRCH') return false
+    if (error.code === 'EPERM') return true
+    throw error
+  }
+}
+
 function recover() {
   for (const row of db
-    .prepare("SELECT id,owner,updated FROM jobs WHERE status IN ('queued','running','cancelling')")
+    .prepare(
+      "SELECT id,owner,updated,event,json_extract(options,'$.processGroup') AS pgid FROM jobs WHERE status IN ('queued','running','cancelling')"
+    )
     .all()) {
     if (Date.now() - row.updated < staleMs) continue
-    const processInfo = spawnSync('ps', ['-p', String(row.owner), '-o', 'args='], { encoding: 'utf8' })
-    if (processInfo.error || processInfo.stdout.includes('worker.mjs ' + row.id)) continue
+    if (processPresent(row.owner)) continue
+    if (processPresent(-row.pgid) || processPresent(-row.owner)) {
+      if (row.event !== 'supervisor-lost')
+        db.prepare(
+          "UPDATE jobs SET event='supervisor-lost' WHERE id=? AND updated=? AND status IN ('running','cancelling')"
+        ).run(row.id, row.updated)
+      continue
+    }
     db.prepare(
       "UPDATE jobs SET status='failed',output=?,updated=? WHERE id=? AND updated=? AND status IN ('queued','running','cancelling')"
     ).run(
@@ -59,6 +80,7 @@ function recover() {
 function unpack(row) {
   const id = row.id
   const { status, created, updated, event, parent } = row
+  const { processGroup, ...options } = JSON.parse(row.options)
   return {
     id,
     status,
@@ -66,7 +88,7 @@ function unpack(row) {
     updated,
     event,
     parent,
-    ...JSON.parse(row.options),
+    ...options,
     ...JSON.parse(row.output)
   }
 }
@@ -278,7 +300,16 @@ export async function supervise(id, task) {
         id
       )
     }
-    const answer = await execute(job, task, { signal: controller.signal, progress })
+    // Record the detached harness group before sending any task over stdin.
+    const onSpawn = (pid) => {
+      const result = db
+        .prepare(
+          "UPDATE jobs SET options=json_set(options,'$.processGroup',?),updated=? WHERE id=? AND owner=? AND status='running'"
+        )
+        .run(pid, Date.now(), id, process.pid)
+      if (!result.changes) throw Error('Worker no longer owns this job')
+    }
+    const answer = await execute(job, task, { signal: controller.signal, progress, onSpawn })
     if (cancelled()) update(id, 'cancelled', {})
     else update(id, 'completed', answer)
   } catch (error) {

@@ -130,7 +130,7 @@ function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, { signal, progress } = {}) {
+export async function execute(options, task, { signal, progress, onSpawn } = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const { args, input } = invocation(options, task)
@@ -219,6 +219,7 @@ export async function execute(options, task, { signal, progress } = {}) {
   })
   try {
     try {
+      if (child.pid) onSpawn?.(child.pid)
       child.stdin.end(input)
     } catch (error) {
       stop(error)
