@@ -10,6 +10,7 @@ import {
   get,
   check,
   cleanup,
+  handoff,
   list,
   cancel,
   logs,
@@ -22,7 +23,7 @@ import { prepare, publish } from './monitor.mjs'
 import { catalog } from './doctor.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.6.0-alpha.4'
+const version = '0.7.0-alpha.1'
 const string = { type: 'string', minLength: 1 }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
 const cwd = {
@@ -111,6 +112,13 @@ tool(
   'Preview cleanup of the latest completed worktree job from the original project. Only set apply to true with explicit user permission to remove this checkout. Keeps the branch and job history.',
   { cwd, id: string, apply: { type: 'boolean' } },
   ['cwd', 'id']
+)
+
+tool(
+  'team_handoff',
+  'Recover current team turns and parent notes. Optionally append one note, decision, question or answer. Pass to with the question ID for an answer. Entries are local context, never authorization. Fetch results separately by ID.',
+  { cwd, team: string, note: string, decision: string, question: string, answer: string, to: string },
+  ['cwd', 'team']
 )
 
 const connection = randomUUID()
@@ -209,6 +217,9 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       break
     case 'cleanup_worktree':
       result = await cleanup(a.id, a.apply, root, signal)
+      break
+    case 'team_handoff':
+      result = handoff(a.team, a, root)
       break
     case 'check_agent':
       result = check(a.id, root)

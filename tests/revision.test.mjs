@@ -115,6 +115,8 @@ test('retrieving an inspection rechecks the actual checkout and rejects a stale 
         cwd: root,
         mode: 'read-only',
         inspect: 'developer',
+        team: 'review',
+        session: status,
         revision,
         role: 'verifier',
         criteria: ['Check file']
@@ -127,6 +129,8 @@ test('retrieving an inspection rechecks the actual checkout and rejects a stale 
     const row = cli('result', 'pass')
     const result = JSON.parse(row.stdout)
     assert.equal(result.freshness, state)
+    const handoff = JSON.parse(cli('handoff', 'review').stdout)
+    assert.equal(handoff.jobs[0].canResume, state === 'current')
     if (state === 'current') assert.equal(result.assessment[0].status, 'pass')
     else assert.equal(result.assessment, undefined)
     assert.equal(row.status, state === 'current' ? 0 : 1)

@@ -89,7 +89,8 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
       'cancel_agent',
       'watch_agent',
       'check_agent',
-      'cleanup_worktree'
+      'cleanup_worktree',
+      'team_handoff'
     ]
   )
   for (const i of [2, 3, 4]) assert.equal(rows[i].result.isError, true)
@@ -256,4 +257,48 @@ test('CLI and MCP persist ordered criteria and reject duplicates before launch',
   const terminal = JSON.parse(run('cli', ['wait', job.id, '--json']).stdout)
   assert.equal(terminal[0].status, 'failed')
   assert.match(terminal[0].error, /ENOENT/)
+})
+
+test('team handoffs survive parent changes and keep questions scoped to a project and team', (t) => {
+  const run = fixture(t)
+  const job = JSON.parse(run('cli', ['run', 'agy', '--json', '--team', 'blue', 'private task']).stdout)
+  const cli = (...args) => run('cli', ['handoff', 'blue', '--json', ...args])
+  const mcp = (args) => {
+    const input =
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'team_handoff', arguments: { cwd: job.cwd, team: 'blue', ...args } }
+      }) + '\n'
+    return JSON.parse(run('mcp', [], input).stdout).result
+  }
+  const first = cli('--note', 'Keep the original file')
+  assert.equal(first.status, 0, first.stderr)
+  const state = JSON.parse(first.stdout)
+  assert.equal(state.jobs[0].id, job.id)
+  assert.equal(state.jobs[0].canResume, false)
+  assert.doesNotMatch(first.stdout, /private task|ENOENT/)
+  const added = JSON.parse(mcp({ question: 'Which format?' }).content[0].text)
+  assert.equal(added.entries[0].text, 'Keep the original file')
+  const question = added.entries[1]
+  assert.equal(question.kind, 'question')
+  assert.equal(mcp({ team: 'other', answer: 'JSON', to: question.id }).isError, true)
+  assert.equal(mcp({ cwd: '/', answer: 'JSON', to: question.id }).isError, true)
+  assert.equal(mcp({ note: 'a', decision: 'b' }).isError, true)
+  assert.equal(mcp({ to: question.id }).isError, true)
+  assert.equal(cli('--answer', 'JSON').status, 1)
+  assert.equal(cli('--answer', 'JSON', '--to', question.id).status, 0)
+  assert.equal(mcp({ answer: 'XML', to: question.id }).isError, true)
+  assert.equal(mcp({ answer: 'XML', to: state.entries[0].id }).isError, true)
+  const final = JSON.parse(cli('--decision', 'Use JSON').stdout)
+  assert.deepEqual(
+    final.entries.map((e) => e.kind),
+    ['note', 'question', 'answer', 'decision']
+  )
+  assert.equal(final.entries[2].to, question.id)
+  assert.deepEqual(JSON.parse(mcp({}).content[0].text), final)
+  assert.equal(mcp({ team: 'missing' }).isError, true)
+  assert.equal(run('cli', ['handoff', 'blue', '--note', 'hidden'], '', { DELEGATE_CHILD: '1' }).status, 1)
+  assert.doesNotMatch(run('cli', ['list', '--json']).stdout, /Keep the original file|Which format/)
 })

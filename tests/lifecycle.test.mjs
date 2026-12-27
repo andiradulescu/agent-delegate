@@ -110,3 +110,39 @@ test('recovery reserves a lost supervisor’s checkout until its detached harnes
   assert.match(read().error, /Inspect the workspace/)
   assert.match(cli(home, 'run', 'claude', 'check').stdout, /ENOENT/)
 })
+
+test('handoff selects the latest native turn and retains the retry point on launch failure', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const task = { team: 'api', agent: 'claude', session: 'private-session' }
+  const first = reserve(home, 'read-only', process.pid, Date.now(), task)
+  const read = () => JSON.parse(cli(home, 'handoff', 'api', '--json').stdout).jobs
+  assert.equal(read()[0].canResume, false)
+  db.prepare("UPDATE jobs SET status='completed',output=? WHERE id=?").run(
+    JSON.stringify({ result: 'private output' }),
+    first
+  )
+  const second = reserve(home, 'read-only', process.pid, Date.now(), task)
+  db.prepare('UPDATE jobs SET parent=? WHERE id=?').run(first, second)
+  assert.deepEqual(
+    read().map((j) => j.id),
+    [second]
+  )
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(second)
+  assert.deepEqual(
+    read().map((j) => j.id),
+    [first, second]
+  )
+  db.prepare("UPDATE jobs SET event='started',status='completed',output=? WHERE id=?").run(
+    JSON.stringify({ result: 'private output' }),
+    second
+  )
+  const latest = read()
+  assert.deepEqual(
+    latest.map((j) => j.id),
+    [second]
+  )
+  assert.equal(latest[0].canResume, true)
+  assert.doesNotMatch(JSON.stringify(latest), /private-session|private output/)
+  db.prepare("UPDATE jobs SET options=json_set(options,'$.removed',json('true')) WHERE id=?").run(second)
+  assert.equal(read()[0].canResume, false)
+})

@@ -8,6 +8,8 @@ const help = `Agent Delegate · local coding agents
   delegate agents                         Check installed CLIs
   delegate run <agent> <task>             Run claude, codex or agy
   delegate list [--team NAME]             Show jobs in this project
+  delegate handoff <team>                 Recover current turns and parent notes
+    [--note TEXT | --decision TEXT | --question TEXT | --answer TEXT --to ID]
   delegate status <id>                    Show current status and latest activity
   delegate logs <id> [--follow]           Show activity without task or result text
   delegate result <id>                    Read progress or the final answer
@@ -83,6 +85,7 @@ function unsuccessful(job) {
 }
 
 async function main() {
+  const entries = ['note', 'decision', 'question', 'answer', 'to']
   const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
   const {
     values,
@@ -92,7 +95,7 @@ async function main() {
       policy: { type: 'string' },
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
-      ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
+      ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
       apply: { type: 'boolean' },
       follow: { type: 'boolean' },
       background: { type: 'boolean' },
@@ -106,6 +109,7 @@ async function main() {
     agents: [],
     doctor: [],
     list: ['team'],
+    handoff: entries,
     status: [],
     logs: ['follow'],
     cleanup: ['apply'],
@@ -140,6 +144,8 @@ async function main() {
   }
   if (['agents', 'list'].includes(action)) {
     if (id !== undefined) throw Error('Unexpected argument for ' + action)
+  } else if (action === 'handoff') {
+    if (!id?.trim() || rest.length) throw Error('Expected one team name')
   } else if (action === 'watch' && values.subscription) {
     if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
@@ -166,6 +172,39 @@ async function main() {
     }
     case 'list':
       output = jobs.list(values.team)
+      break
+    case 'handoff':
+      output = jobs.handoff(id, values)
+      if (!values.json) {
+        console.log('Team ' + output.team)
+        for (const job of output.jobs)
+          console.log(
+            [
+              job.id,
+              job.status,
+              job.agent,
+              job.model,
+              job.role,
+              job.mode,
+              job.inspect && 'inspect ' + job.inspect,
+              job.freshness,
+              job.removed ? 'removed' : job.canResume && 'resumable',
+              job.mode === 'worktree' && job.cwd
+            ]
+              .filter(Boolean)
+              .join('  ')
+          )
+        for (const entry of output.entries) {
+          const label =
+            entry.kind === 'question'
+              ? (entry.answeredBy ? 'answered' : 'open') + ' ' + entry.id
+              : entry.kind === 'answer'
+                ? 'answer to ' + entry.to
+                : entry.kind
+          console.log(label + '  ' + entry.text)
+        }
+        return
+      }
       break
     case 'status':
       output = jobs.status(id)

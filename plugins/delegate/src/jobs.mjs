@@ -34,6 +34,10 @@ const db = new DatabaseSync(join(home, 'jobs.db'), { timeout: 5000 })
 db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   id TEXT PRIMARY KEY, root TEXT, options TEXT, status TEXT, created INTEGER,
   owner INTEGER, updated INTEGER, event TEXT, output TEXT, parent TEXT);
+  CREATE INDEX IF NOT EXISTS job_parent ON jobs(parent);
+  CREATE TABLE IF NOT EXISTS handoffs(
+    id TEXT PRIMARY KEY, root TEXT NOT NULL, team TEXT NOT NULL, created INTEGER NOT NULL,
+    kind TEXT NOT NULL, text TEXT NOT NULL, replyTo TEXT UNIQUE);
   CREATE TABLE IF NOT EXISTS cleanups(cwd TEXT PRIMARY KEY, target TEXT, owner INTEGER);
   CREATE UNIQUE INDEX IF NOT EXISTS active_turn ON jobs(parent)
     WHERE status IN ('queued','running','cancelling')`)
@@ -164,6 +168,87 @@ export function list(team, root = current) {
     })
 }
 
+// A failed launch without a worker event leaves its parent available for retry.
+const continued = "(status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)"
+
+export function handoff(team, input, root = current) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  const kinds = ['note', 'decision', 'question', 'answer'].filter((key) => input[key] !== undefined)
+  if (kinds.length > 1) throw Error('Pass one handoff entry at a time')
+  const [kind] = kinds
+  if ((kind === 'answer') !== (input.to !== undefined)) throw Error('Pass answer with a question ID in to')
+  recover()
+  let rows, entries
+  db.exec(kind ? 'BEGIN IMMEDIATE' : 'BEGIN')
+  try {
+    rows = db
+      .prepare(
+        `SELECT id, parent, status, event, options FROM jobs AS turn
+      WHERE root=? AND json_extract(options,'$.team')=?
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND ${continued})
+      ORDER BY turn.rowid`
+      )
+      .all(root, team)
+    if (!rows.length) throw Error('Unknown team in this project')
+    if (kind) {
+      if (kind === 'answer') {
+        const question = db
+          .prepare("SELECT 1 FROM handoffs WHERE root=? AND team=? AND id=? AND kind='question'")
+          .get(root, team, input.to)
+        if (!question) throw Error('Unknown question in this team')
+        if (db.prepare('SELECT 1 FROM handoffs WHERE replyTo=?').get(input.to))
+          throw Error('Question already answered')
+      }
+      db.prepare('INSERT INTO handoffs VALUES (?,?,?,?,?,?,?)').run(
+        randomUUID(),
+        root,
+        team,
+        Date.now(),
+        kind,
+        input[kind],
+        input.to ?? null
+      )
+    }
+    entries = db
+      .prepare(
+        `SELECT h.id,h.created,h.kind,h.text,h.replyTo AS "to",a.id AS answeredBy
+      FROM handoffs h LEFT JOIN handoffs a ON a.replyTo=h.id
+      WHERE h.root=? AND h.team=? ORDER BY h.rowid`
+      )
+      .all(root, team)
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+  // Inspect the filesystem outside the transaction, once per implementation.
+  const inspections = new Map()
+  const jobs = rows.map(({ id, parent, status, event, options }) => {
+    const { agent, model, role, mode, cwd, inspect, session, removed, revision } = JSON.parse(options)
+    if (inspect && !inspections.has(inspect)) inspections.set(inspect, freshness(cwd, revision))
+    const state = inspections.get(inspect)
+    const canResume = Boolean(
+      session && !removed && !active.includes(status) && (!inspect || state === 'current')
+    )
+    return {
+      id,
+      parent,
+      status,
+      event,
+      agent,
+      model,
+      role,
+      mode,
+      cwd,
+      inspect,
+      removed,
+      freshness: state,
+      canResume
+    }
+  })
+  return { team, jobs, entries }
+}
+
 // A linked Git worktree has a .git file. Each worktree owns its own checkout.
 function checkout({ cwd, mode }) {
   if (mode === 'worktree') return cwd
@@ -275,14 +360,7 @@ export async function start(
       })
     )
       throw Error('Wait for other jobs in this checkout before mixing reads and writes')
-    if (
-      parent &&
-      db
-        .prepare(
-          "SELECT id FROM jobs WHERE parent=? AND (status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)"
-        )
-        .get(parent)
-    )
+    if (parent && db.prepare(`SELECT id FROM jobs WHERE parent=? AND ${continued}`).get(parent))
       throw Error('Use the latest turn in this conversation')
     const now = Date.now()
     db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',?,?,?,NULL,NULL,?)").run(
