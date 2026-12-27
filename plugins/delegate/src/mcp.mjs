@@ -38,7 +38,10 @@ tool(
     effort: string,
     team: string,
     role: string,
-    inspect: { ...string, description: 'Read-only inspection of a finished worktree job by ID' },
+    inspect: {
+      ...string,
+      description: 'Read-only inspection of a completed implementation by ID. Check freshness on retrieval.'
+    },
     timeout: seconds
   },
   ['cwd', 'agent', 'task']

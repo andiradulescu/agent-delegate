@@ -1,3 +1,4 @@
+import { baseline, delivery, freshness, requireCurrent } from './revision.mjs'
 import { setupProgress, latest, page } from './progress.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -81,11 +82,20 @@ function unpack(row) {
   }
 }
 
-export function get(id, root = current) {
+function checked(job) {
+  if (job.inspect && job.status === 'completed') job.freshness = freshness(job.cwd, job.revision)
+  return job
+}
+
+function lookup(id, root) {
   recover()
   const row = db.prepare('SELECT * FROM jobs WHERE id=? AND root=?').get(id, root)
   if (!row) throw Error('Unknown job in this project')
   return unpack(row)
+}
+
+export function get(id, root = current) {
+  return checked(lookup(id, root))
 }
 
 export function status(id, root = current) {
@@ -166,6 +176,7 @@ export async function start(
     throw Error('Invalid timeout in seconds')
   if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
   let cwd = root,
+    revision,
     session
   if (parent) {
     const prior = get(parent, root)
@@ -176,13 +187,19 @@ export async function start(
   }
   if (inspect) {
     const source = get(inspect, root)
-    if (mode !== 'read-only' || source.mode !== 'worktree' || active.includes(source.status))
-      throw Error('Inspection requires read-only mode and a finished worktree job')
+    if (
+      mode !== 'read-only' ||
+      !['worktree', 'workspace-write'].includes(source.mode) ||
+      source.status !== 'completed'
+    )
+      throw Error('Inspection requires read-only mode and a completed implementation job')
+    if (!source.revision) throw Error('No recorded implementation revision. Inspect the checkout manually.')
+    revision = source.revision
     cwd = source.cwd
     team ??= source.team
   }
   const id = randomUUID()
-  const options = { agent, mode, model, effort, session, cwd, timeout, team, role, inspect }
+  const options = { agent, mode, model, effort, session, cwd, timeout, team, role, inspect, revision }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
   invocation(options, task)
   db.exec('BEGIN IMMEDIATE')
@@ -267,8 +284,8 @@ export async function wait(ids, seconds = 30, signal, root = current) {
     throw Error('Expected job IDs and nonnegative seconds')
   const deadline = Date.now() + seconds * 1000
   while (true) {
-    const jobs = ids.map((id) => get(id, root))
-    if (Date.now() >= deadline || jobs.every((job) => !active.includes(job.status))) return jobs
+    const jobs = ids.map((id) => lookup(id, root))
+    if (Date.now() >= deadline || jobs.every((job) => !active.includes(job.status))) return jobs.map(checked)
     await sleep(pollMs, undefined, { signal })
   }
 }
@@ -305,6 +322,8 @@ export async function supervise(id, task) {
         signal: controller.signal
       })
     }
+    if (job.inspect) requireCurrent(job.cwd, job.revision)
+    const before = job.mode === 'read-only' ? null : baseline(job.cwd)
     let previous
     const progress = (event, session, raw) => {
       record(id, raw)
@@ -328,6 +347,8 @@ export async function supervise(id, task) {
       if (!result.changes) throw Error('Worker no longer owns this job')
     }
     const answer = await execute(job, task, { signal: controller.signal, progress, onSpawn })
+    if (job.inspect) requireCurrent(job.cwd, job.revision)
+    if (before) Object.assign(answer, delivery(job.cwd, before))
     update(id, 'completed', answer)
   } catch (error) {
     update(id, 'failed', { error: error.message })

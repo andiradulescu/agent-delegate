@@ -20,7 +20,7 @@ Run options
   --model ID       Native model or alias (omit for the worker default)
   --effort LEVEL   Passed to the harness unchanged
   --mode MODE      read-only (default), workspace-write or worktree
-  --inspect ID     Review a finished worktree job from this project
+  --inspect ID     Review a completed implementation by job ID
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
 
@@ -37,7 +37,17 @@ function display(job) {
     return job.agent + '  ' + (job.available ? job.version : job.error || 'unavailable')
   const label = [job.team, job.role].filter(Boolean).join('/')
   const title = [job.id, job.status, job.agent, job.model, label, job.event].filter(Boolean).join('  ')
-  return [title, job.mode === 'worktree' ? job.cwd : null, job.error || job.result].filter(Boolean).join('\n')
+  return [
+    title,
+    job.mode === 'worktree' ? job.cwd : null,
+    job.freshness && 'Review revision: ' + job.freshness,
+    job.revisionError,
+    job.revision && 'Revision ' + job.revision.fingerprint,
+    job.changedPaths?.length && 'Changed paths ' + JSON.stringify(job.changedPaths),
+    job.error || job.result
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 function formatEvent(entry) {
@@ -50,6 +60,10 @@ function formatEvent(entry) {
   ]
     .filter(Boolean)
     .join('  ')
+}
+
+function unsuccessful(job) {
+  return ['failed', 'cancelled'].includes(job.status) || (job.freshness && job.freshness !== 'current')
 }
 
 async function main() {
@@ -176,14 +190,15 @@ async function main() {
         if (!values.json) console.error(display(job))
         const [result] = await jobs.wait([job.id], job.timeout + 10)
         output = result
-        if (result.status !== 'completed') process.exitCode = 1
+        if (result.status !== 'completed' || unsuccessful(result)) process.exitCode = 1
       } finally {
         process.off('SIGINT', stop)
       }
     }
   }
-  if (action === 'result' && ['cancelled', 'failed'].includes(output.status)) process.exitCode = 1
-  if (action === 'wait' && output.some((job) => job.status !== 'completed')) process.exitCode = 1
+  if (action === 'result' && unsuccessful(output)) process.exitCode = 1
+  if (action === 'wait' && output.some((job) => job.status !== 'completed' || unsuccessful(job)))
+    process.exitCode = 1
   if (values.json) console.log(JSON.stringify(output, null, 2))
   else if (Array.isArray(output)) console.log(output.map(display).join('\n') || 'No jobs in this project.')
   else console.log(display(output))
