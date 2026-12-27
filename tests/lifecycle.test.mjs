@@ -211,3 +211,100 @@ test('queue reserves the writer checkout without consuming another worker slot',
     )
   }
 })
+
+test('team limits count admitted jobs across parents and stop queued work at the token threshold', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const handoff = (...args) => cli(home, 'handoff', 'limited', '--json', ...args)
+  const init = handoff('--max-turns', '3', '--max-tokens', '10')
+  assert.equal(init.status, 0, init.stderr)
+  assert.equal(JSON.parse(init.stdout).budget.turns, 0)
+  assert.match(handoff('--max-turns', '4').stderr, /increase/)
+  const first = reserve(home, 'read-only', process.pid, Date.now(), { agent: 'claude', team: 'limited' })
+  const queued = JSON.parse(cli(home, 'send', first, '--queue', '--json', 'continue').stdout)
+  assert.equal(JSON.parse(handoff().stdout).budget.turns, 2)
+  db.prepare('INSERT INTO progress(job,time,data) VALUES (?,1,?)').run(
+    first,
+    JSON.stringify({ kind: 'usage', inputTokens: 7, outputTokens: 3 })
+  )
+  db.prepare("UPDATE jobs SET status='completed',options=json_set(options,'$.session','abc') WHERE id=?").run(
+    first
+  )
+  const failed = JSON.parse(cli(home, 'wait', queued.id, '--timeout', '5', '--json').stdout)[0]
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.error, /token limit/)
+  assert.equal(failed.session, undefined)
+  const woke = cli(home, 'watch', queued.id, '--policy', 'on-failure')
+  assert.match(woke.stdout, new RegExp(queued.id + ' failed'))
+  const budget = JSON.parse(handoff().stdout).budget
+  assert.equal(budget.tokens, 10)
+  assert.equal(budget.missingUsage, 0)
+  assert.match(cli(home, 'send', first, 'retry').stderr, /token limit/)
+  assert.match(cli(home, 'run', 'agy', '--team', 'limited', 'task').stderr, /token limit/)
+  const other = join(home, 'other')
+  mkdirSync(other)
+  assert.match(cli(other, 'run', 'agy', '--team', 'limited', 'task').stdout, /ENOENT/)
+  assert.match(cli(home, 'run', 'agy', '--team', 'other', 'task').stdout, /ENOENT/)
+})
+
+test('competing admissions share the final team turn', async (t) => {
+  const { home, cli } = fixture(t)
+  const setup = cli(home, 'handoff', 'race', '--max-turns', '1')
+  assert.equal(setup.status, 0, setup.stderr)
+  const launch = async () => {
+    const child = spawn(
+      process.execPath,
+      [resolve('plugins/delegate/src/cli.mjs'), 'run', 'agy', '--team', 'race', '--json', 'task'],
+      { cwd: home, env: { HOME: home, PATH: home } }
+    )
+    let output = ''
+    child.stderr.on('data', (chunk) => (output += chunk))
+    child.stdout.on('data', (chunk) => (output += chunk))
+    await once(child, 'close')
+    return output
+  }
+  const results = await Promise.all([launch(), launch()])
+  assert.equal(results.filter((s) => s.includes('turn limit')).length, 1)
+  assert.equal(results.filter((s) => s.includes('ENOENT')).length, 1)
+  assert.equal(JSON.parse(cli(home, 'list', '--json').stdout).length, 1)
+})
+
+test('MCP budgets validate limits and flag incomplete usage without treating it as zero', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const call = (args) => {
+    const req = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'team_handoff', arguments: { cwd: home, team: 'metered', ...args } }
+    }
+    const row = spawnSync(process.execPath, [resolve('plugins/delegate/src/mcp.mjs')], {
+      cwd: home,
+      env: { HOME: home, PATH: home },
+      input: JSON.stringify(req) + '\n',
+      encoding: 'utf8'
+    })
+    return JSON.parse(row.stdout).result
+  }
+  for (const maxTurns of [0, -1, '2', 1.5, Number.MAX_SAFE_INTEGER + 1])
+    assert.equal(call({ maxTurns }).isError, true)
+  const limits = JSON.parse(call({ maxTokens: 100, maxTurns: 4 }).content[0].text).budget
+  assert.equal(limits.maxTurns, 4)
+  assert.equal(limits.maxTokens, 100)
+  assert.equal(call({ maxTokens: 101 }).isError, true)
+  const id = reserve(home, 'read-only', process.pid, Date.now(), {
+    team: 'metered',
+    agent: 'agy',
+    session: 'session'
+  })
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(id)
+  db.prepare('INSERT INTO progress(job,time,data) VALUES (?,1,?)').run(
+    id,
+    JSON.stringify({ kind: 'usage', outputTokens: 7 })
+  )
+  const state = JSON.parse(call({ maxTurns: 2 }).content[0].text)
+  assert.equal(state.budget.maxTokens, 100)
+  assert.equal(state.budget.tokens, 7)
+  assert.equal(state.budget.missingUsage, 1)
+  assert.match(cli(home, 'send', id, 'continue').stderr, /Missing usage/)
+  assert.equal(state.jobs[0].canResume, false)
+})

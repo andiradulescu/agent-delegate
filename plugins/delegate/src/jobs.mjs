@@ -1,3 +1,4 @@
+import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
 import {
   baseline,
@@ -35,6 +36,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   id TEXT PRIMARY KEY, root TEXT, options TEXT, status TEXT, created INTEGER,
   owner INTEGER, updated INTEGER, event TEXT, output TEXT, parent TEXT);
   CREATE INDEX IF NOT EXISTS job_parent ON jobs(parent);
+  CREATE TABLE IF NOT EXISTS budgets(
+    root TEXT NOT NULL, team TEXT NOT NULL, maxTurns INTEGER, maxTokens INTEGER, PRIMARY KEY(root,team));
   CREATE TABLE IF NOT EXISTS handoffs(
     id TEXT PRIMARY KEY, root TEXT NOT NULL, team TEXT NOT NULL, created INTEGER NOT NULL,
     kind TEXT NOT NULL, text TEXT NOT NULL, replyTo TEXT UNIQUE);
@@ -188,8 +191,9 @@ export function handoff(team, input, root = current) {
   const [kind] = kinds
   if ((kind === 'answer') !== (input.to !== undefined)) throw Error('Pass answer with a question ID in to')
   recover()
-  let rows, entries
-  db.exec(kind ? 'BEGIN IMMEDIATE' : 'BEGIN')
+  let rows, entries, budget
+  const setting = input.maxTurns !== undefined || input.maxTokens !== undefined
+  db.exec(kind || setting ? 'BEGIN IMMEDIATE' : 'BEGIN')
   try {
     rows = db
       .prepare(
@@ -199,7 +203,8 @@ export function handoff(team, input, root = current) {
       ORDER BY turn.rowid`
       )
       .all(root, team)
-    if (!rows.length) throw Error('Unknown team in this project')
+    budget = teamBudget(db, root, team, input)
+    if (!rows.length && !budget) throw Error('Unknown team in this project')
     if (kind) {
       if (kind === 'answer') {
         const question = db
@@ -238,7 +243,7 @@ export function handoff(team, input, root = current) {
     if (inspect && !inspections.has(inspect)) inspections.set(inspect, freshness(cwd, revision))
     const state = inspections.get(inspect)
     const canResume = Boolean(
-      session && !removed && !active.includes(status) && (!inspect || state === 'current')
+      session && !removed && !budget?.blocked && !active.includes(status) && (!inspect || state === 'current')
     )
     return {
       id,
@@ -256,7 +261,7 @@ export function handoff(team, input, root = current) {
       canResume
     }
   })
-  return { team, jobs, entries }
+  return { team, jobs, entries, budget }
 }
 
 // A linked Git worktree has a .git file. Each worktree owns its own checkout.
@@ -352,6 +357,7 @@ export async function start(
   try {
     recover()
     checkCleanup(options)
+    enforceBudget(teamBudget(db, root, team))
     if (
       (parent || inspect) &&
       db
@@ -467,11 +473,22 @@ export async function supervise(id, task) {
       return
     }
   }
-  const claimed = db
-    .prepare(
-      "UPDATE jobs SET status='running',owner=?,options=json_patch(options,?) WHERE id=? AND root=? AND status='queued'"
-    )
-    .run(process.pid, JSON.stringify({ session: job.session }), id, current)
+  let claimed
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    enforceBudget(teamBudget(db, current, job.team), true)
+    claimed = db
+      .prepare(
+        "UPDATE jobs SET status='running',owner=?,options=json_patch(options,?) WHERE id=? AND root=? AND status='queued'"
+      )
+      .run(process.pid, JSON.stringify({ session: job.session }), id, current)
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    update(id, 'failed', { error: error.message })
+    await deliverPending(db, id)
+    return
+  }
   if (!claimed.changes) {
     if (get(id).status === 'cancelling') update(id, 'cancelled', {})
     return

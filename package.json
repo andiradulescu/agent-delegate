@@ -1,6 +1,6 @@
 {
   "name": "agent-delegate",
-  "version": "0.7.0-alpha.1",
+  "version": "0.7.0-alpha.2",
   "description": "Delegate local tasks to Claude Code, Codex and Antigravity.",
   "author": {
     "name": "Andrei Radulescu",

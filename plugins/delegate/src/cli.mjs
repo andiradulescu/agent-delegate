@@ -9,6 +9,7 @@ const help = `Agent Delegate · local coding agents
   delegate run <agent> <task>             Run claude, codex or agy
   delegate list [--team NAME]             Show jobs in this project
   delegate handoff <team>                 Recover current turns and parent notes
+    [--max-turns N] [--max-tokens N]     Set or tighten team limits
     [--note TEXT | --decision TEXT | --question TEXT | --answer TEXT --to ID]
   delegate status <id>                    Show current status and latest activity
   delegate logs <id> [--follow]           Show activity without task or result text
@@ -85,7 +86,7 @@ function unsuccessful(job) {
 }
 
 async function main() {
-  const entries = ['note', 'decision', 'question', 'answer', 'to']
+  const entries = ['max-turns', 'max-tokens', 'note', 'decision', 'question', 'answer', 'to']
   const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
   const {
     values,
@@ -175,9 +176,28 @@ async function main() {
       output = jobs.list(values.team)
       break
     case 'handoff':
-      output = jobs.handoff(id, values)
+      output = jobs.handoff(id, {
+        ...values,
+        maxTurns: values['max-turns'] === undefined ? undefined : Number(values['max-turns']),
+        maxTokens: values['max-tokens'] === undefined ? undefined : Number(values['max-tokens'])
+      })
       if (!values.json) {
         console.log('Team ' + output.team)
+        if (output.budget) {
+          const { turns, maxTurns, tokens, maxTokens, missingUsage } = output.budget
+          console.log(
+            'Turns ' +
+              turns +
+              '/' +
+              (maxTurns ?? 'unlimited') +
+              '  Reported tokens ' +
+              tokens +
+              '/' +
+              (maxTokens ?? 'unlimited')
+          )
+          if (output.budget.blocked) console.log(output.budget.blocked)
+          else if (missingUsage) console.log('Missing usage for ' + missingUsage + ' turn(s)')
+        }
         for (const job of output.jobs)
           console.log(
             [
