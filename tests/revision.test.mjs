@@ -219,3 +219,117 @@ test('delivery checks track failed criteria across turns and guard worktree inte
   verify('conflict', 'two', second, 'fail')
   assert.equal(check('two').checks[0].status, 'fail')
 })
+
+test('cleanup preserves unmerged commits, local files, active jobs and the retained branch', (t) => {
+  const { cwd, git } = repository(t)
+  const root = realpathSync(cwd)
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-cleanup-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const cli = (...args) =>
+    spawnSync(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), ...args], {
+      cwd,
+      env: { HOME: home, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8'
+    })
+  assert.equal(cli('list').status, 0)
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  t.after(() => db.close())
+  const tree = join(home, '.agent-delegate/worktrees/first')
+  git('worktree', 'add', '-q', '-b', 'delegate/first', tree)
+  const before = snapshot(tree).revision
+  writeFileSync(join(tree, 'tracked'), 'feature')
+  git('-C', tree, 'commit', '-qam', 'Feature')
+  const revision = snapshot(tree).revision
+  const add = db.prepare('INSERT INTO jobs VALUES (?,?,?,?,1,?,?,NULL,?,?)')
+  const options = JSON.stringify({ cwd: tree, mode: 'worktree', agent: 'codex', session: 'session' })
+  add.run(
+    'first',
+    root,
+    options,
+    'completed',
+    1,
+    1,
+    JSON.stringify({ baseline: before, revision: before }),
+    null
+  )
+  add.run('last', root, options, 'completed', 1, 1, JSON.stringify({ baseline: before, revision }), 'first')
+  const refuses = (reason, id = 'last') => {
+    const row = cli('cleanup', id, '--apply')
+    assert.equal(row.status, 1)
+    assert.match(row.stderr, reason)
+    assert.equal(readFileSync(join(tree, 'tracked'), 'utf8'), 'feature')
+  }
+  refuses(/latest/, 'first')
+  refuses(/integrated/)
+  git('merge', '--ff-only', 'delegate/first')
+  const mcp = (apply) => {
+    const input =
+      JSON.stringify({
+        id: 1,
+        method: 'tools/call',
+        jsonrpc: '2.0',
+        params: { name: 'cleanup_worktree', arguments: { cwd: root, id: 'last', apply } }
+      }) + '\n'
+    const row = spawnSync(process.execPath, [resolve('plugins/delegate/src/mcp.mjs')], {
+      cwd,
+      env: { HOME: home, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8',
+      input
+    })
+    return JSON.parse(row.stdout).result
+  }
+  const preview = cli('cleanup', 'last', '--json')
+  assert.equal(preview.status, 0, preview.stderr)
+  assert.equal(JSON.parse(preview.stdout).removed, false)
+  assert.deepEqual(JSON.parse(mcp().content[0].text), JSON.parse(preview.stdout))
+  assert.equal(mcp('true').isError, true)
+  for (const name of ['ignored', 'untracked', 'other']) {
+    writeFileSync(join(tree, name), 'keep')
+    refuses(/uncommitted|ignored|untracked/)
+    assert.equal(mcp(true).isError, true)
+    assert.equal(readFileSync(join(tree, name), 'utf8'), 'keep')
+    if (name === 'other') writeFileSync(join(tree, name), 'initial')
+    else unlinkSync(join(tree, name))
+  }
+  git('-C', tree, 'update-index', '--assume-unchanged', 'tracked')
+  refuses(/index/)
+  git('-C', tree, 'update-index', '--no-assume-unchanged', 'tracked')
+  git('worktree', 'lock', tree)
+  refuses(/locked/)
+  git('worktree', 'unlock', tree)
+  git('-C', tree, 'switch', '-q', '--detach')
+  refuses(/branch/)
+  git('-C', tree, 'switch', '-q', 'delegate/first')
+  add.run(
+    'reader',
+    tree,
+    JSON.stringify({ cwd: tree, mode: 'read-only' }),
+    'running',
+    process.pid,
+    Date.now(),
+    null,
+    null
+  )
+  refuses(/active/)
+  db.exec("UPDATE jobs SET status='completed' WHERE id='reader'")
+  add.run(
+    'writer',
+    root,
+    JSON.stringify({ cwd: root, mode: 'workspace-write' }),
+    'running',
+    process.pid,
+    Date.now(),
+    null,
+    null
+  )
+  refuses(/active writer/)
+  db.exec("UPDATE jobs SET status='completed' WHERE id='writer'")
+  const applied = cli('cleanup', 'last', '--apply', '--json')
+  assert.equal(applied.status, 0, applied.stderr)
+  assert.equal(JSON.parse(applied.stdout).removed, true)
+  assert.throws(() => readFileSync(join(tree, 'tracked')), { code: 'ENOENT' })
+  assert.equal(git('rev-parse', 'delegate/first').toString().trim(), revision.head)
+  assert.equal(cli('result', 'last').status, 0)
+  assert.match(cli('send', 'last', 'edit').stderr, /removed/)
+  assert.match(cli('cleanup', 'last', '--apply').stderr, /removed/)
+})

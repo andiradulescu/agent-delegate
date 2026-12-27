@@ -11,6 +11,7 @@ const help = `Agent Delegate · local coding agents
   delegate status <id>                    Show current status and latest activity
   delegate logs <id> [--follow]           Show activity without task or result text
   delegate result <id>                    Read progress or the final answer
+  delegate cleanup <id> [--apply]       Preview or remove an integrated worktree, keeping its branch
   delegate check <id>                   Check implementation evidence and integration blockers
   delegate send <id> <task>               Continue the latest turn
   delegate wait <id> [id...]              Wait up to 30 seconds for results
@@ -92,6 +93,7 @@ async function main() {
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
       ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
+      apply: { type: 'boolean' },
       follow: { type: 'boolean' },
       background: { type: 'boolean' },
       json: { type: 'boolean' },
@@ -106,6 +108,7 @@ async function main() {
     list: ['team'],
     status: [],
     logs: ['follow'],
+    cleanup: ['apply'],
     check: [],
     result: [],
     cancel: [],
@@ -141,7 +144,7 @@ async function main() {
     if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
     throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
-  if (['result', 'check', 'cancel', 'logs', 'status'].includes(action) && rest.length)
+  if (['result', 'cleanup', 'check', 'cancel', 'logs', 'status'].includes(action) && rest.length)
     throw Error('Expected one job ID')
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
@@ -175,6 +178,20 @@ async function main() {
       for await (const entry of jobs.follow(id, values.follow))
         console.log(values.json ? JSON.stringify(entry) : formatEvent(entry))
       return
+    case 'cleanup':
+      output = jobs.cleanup(id, values.apply)
+      if (!values.json)
+        return console.log(
+          [
+            (output.removed ? 'Removed ' : 'Would remove ') + output.cwd,
+            'Keep branch ' + output.branch + ' at ' + output.head,
+            'Integrated into ' + output.target,
+            output.removed ? null : 'Run delegate cleanup ' + id + ' --apply to remove this checkout.'
+          ]
+            .filter(Boolean)
+            .join('\n')
+        )
+      break
     case 'check':
       output = jobs.check(id)
       if (output.blockers.length) process.exitCode = 1

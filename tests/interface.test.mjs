@@ -88,7 +88,8 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
       'send_message',
       'cancel_agent',
       'watch_agent',
-      'check_agent'
+      'check_agent',
+      'cleanup_worktree'
     ]
   )
   for (const i of [2, 3, 4]) assert.equal(rows[i].result.isError, true)

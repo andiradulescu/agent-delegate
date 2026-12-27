@@ -4,7 +4,20 @@ import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
-import { start, wait, get, check, list, cancel, logs, watch, receive, reconcile, listen } from './jobs.mjs'
+import {
+  start,
+  wait,
+  get,
+  check,
+  cleanup,
+  list,
+  cancel,
+  logs,
+  watch,
+  receive,
+  reconcile,
+  listen
+} from './jobs.mjs'
 import { prepare, publish } from './monitor.mjs'
 import { catalog } from './doctor.mjs'
 import { agents } from './agents.mjs'
@@ -93,6 +106,13 @@ tool(
   ['cwd', 'id']
 )
 
+tool(
+  'cleanup_worktree',
+  'Preview cleanup of the latest completed worktree job from the original project. Only set apply to true with explicit user permission to remove this checkout. Keeps the branch and job history.',
+  { cwd, id: string, apply: { type: 'boolean' } },
+  ['cwd', 'id']
+)
+
 const connection = randomUUID()
 let client
 const connectedThreads = new Set()
@@ -138,6 +158,7 @@ function quote(value) {
 }
 
 function validate(schema, value) {
+  if (schema.type === 'boolean') return typeof value === 'boolean'
   if (schema.type === 'array')
     return Array.isArray(value) && value.length && value.every((v) => validate(schema.items, v))
   if (schema.type === 'integer')
@@ -185,6 +206,9 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       break
     case 'send_message':
       result = await start(a, a.id, root)
+      break
+    case 'cleanup_worktree':
+      result = cleanup(a.id, a.apply, root)
       break
     case 'check_agent':
       result = check(a.id, root)

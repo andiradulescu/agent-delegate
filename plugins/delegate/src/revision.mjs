@@ -143,3 +143,51 @@ export function integrationBlockers(root, cwd, base, revision) {
   }
   return blockers
 }
+
+// Git worktree remove can discard ignored files and trusts index visibility flags.
+export function cleanupWorktree(root, cwd, branch, revision, apply) {
+  if (
+    process.env.GIT_DIR ||
+    process.env.GIT_WORK_TREE ||
+    process.env.GIT_INDEX_FILE ||
+    process.env.GIT_COMMON_DIR
+  )
+    throw Error('Unset Git directory and index overrides before cleanup')
+  const entries = git(root, 'worktree', 'list', '--porcelain', '-z').split('\0\0')
+  const fields = entries.map((entry) => entry.split('\0')).find((row) => row[0] === 'worktree ' + cwd)
+  if (!fields?.includes('branch refs/heads/' + branch))
+    throw Error('Expected the original linked worktree and branch')
+  if (fields.some((field) => field === 'locked' || field.startsWith('locked ')))
+    throw Error('Worktree is locked')
+  if (git(root, 'symbolic-ref', 'HEAD').trim() === 'refs/heads/' + branch)
+    throw Error('Expected a separate integration branch')
+  if (
+    git(cwd, 'rev-parse', '--show-toplevel') !== cwd + '\n' ||
+    git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir') !==
+      git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+  )
+    throw Error('Worktree no longer belongs to the original repository')
+  const head = git(cwd, 'rev-parse', 'HEAD').trim()
+  if (!revision?.head || head !== revision.head || !fields.includes('HEAD ' + head))
+    throw Error('Worktree HEAD differs from the recorded delivery')
+  const target = git(root, 'rev-parse', 'HEAD').trim()
+  try {
+    git(root, '--no-replace-objects', 'merge-base', '--is-ancestor', head, target)
+  } catch (error) {
+    if (error.status !== 1) throw error
+    throw Error('Worktree commit is not integrated into the original checkout')
+  }
+  if (
+    git(cwd, 'ls-files', '-v', '-z')
+      .split('\0')
+      .some((record) => record && !record.startsWith('H '))
+  )
+    throw Error('Worktree index contains hidden or nonstandard entries')
+  if (git(cwd, '-c', 'core.untrackedCache=false', '-c', 'core.fsmonitor=false', 'ls-files', '--others', '-z'))
+    throw Error('Worktree contains ignored or untracked files')
+  const source = snapshot(cwd)
+  if (source.files.size || source.revision.fingerprint !== revision.fingerprint)
+    throw Error('Worktree has uncommitted changes or differs from the recorded delivery')
+  if (apply) git(root, 'worktree', 'remove', '--', cwd)
+  return { cwd, branch, head, target, removed: apply }
+}

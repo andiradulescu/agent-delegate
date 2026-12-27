@@ -1,5 +1,12 @@
 import { assessment } from './criteria.mjs'
-import { baseline, delivery, freshness, integrationBlockers, requireCurrent } from './revision.mjs'
+import {
+  baseline,
+  cleanupWorktree,
+  delivery,
+  freshness,
+  integrationBlockers,
+  requireCurrent
+} from './revision.mjs'
 import { setupProgress, latest, page } from './progress.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -226,6 +233,13 @@ export async function start(
   db.exec('BEGIN IMMEDIATE')
   try {
     recover()
+    if (
+      (parent || inspect) &&
+      db
+        .prepare("SELECT json_extract(options,'$.removed') AS removed FROM jobs WHERE id=? AND root=?")
+        .get(parent || inspect, root)?.removed
+    )
+      throw Error('Worktree was removed. Start a new job.')
     const running = db
       .prepare("SELECT id,root,options FROM jobs WHERE status IN ('running','queued','cancelling')")
       .all()
@@ -485,4 +499,42 @@ export function check(id, root = current) {
   if (job.mode === 'worktree' && state === 'current')
     blockers.push(...integrationBlockers(root, job.cwd, turn.baseline?.head, job.revision))
   return { id, cwd: job.cwd, freshness: state, checks, reviews, blockers }
+}
+
+// Serialize removal with admission so no inspection or follow-up can claim the checkout.
+export function cleanup(id, apply = false, root = current) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const job = lookup(id, root)
+    if (job.mode !== 'worktree' || job.status !== 'completed')
+      throw Error('Expected a completed worktree job')
+    if (job.removed) throw Error('Worktree already removed')
+    if (db.prepare('SELECT 1 FROM jobs WHERE root=? AND parent=?').get(root, id))
+      throw Error('Use the latest worktree turn')
+    let first = job
+    while (first.parent) first = lookup(first.parent, root)
+    const cwd = join(realpathSync(home), 'worktrees', first.id)
+    if (job.cwd !== cwd || first.cwd !== cwd || realpathSync(cwd) !== cwd)
+      throw Error('Expected the original Delegate worktree path')
+    const running = db
+      .prepare("SELECT options FROM jobs WHERE status IN ('queued','running','cancelling')")
+      .all()
+    for (const row of running) {
+      const other = JSON.parse(row.options)
+      if (contains(cwd, other.cwd) || contains(other.cwd, cwd)) throw Error('Worktree has an active job')
+      if (other.mode !== 'read-only' && checkout(other) === checkout({ cwd: root }))
+        throw Error('Original checkout has an active writer')
+    }
+    const result = cleanupWorktree(root, cwd, 'delegate/' + first.id, job.revision, apply)
+    if (apply)
+      db.prepare(
+        "UPDATE jobs SET options=json_set(options,'$.removed',json('true')) WHERE root=? AND json_extract(options,'$.cwd')=?"
+      ).run(root, cwd)
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
 }
