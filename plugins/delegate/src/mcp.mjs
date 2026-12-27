@@ -8,7 +8,7 @@ import { start, wait, get, list, catalog, cancel, watch, receive, reconcile, lis
 import { prepare, publish } from './monitor.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.4.1'
+const version = '0.4.2'
 const string = { type: 'string', minLength: 1 }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
 const cwd = {
