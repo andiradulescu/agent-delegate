@@ -69,3 +69,14 @@ test('session identifiers arrive before completion and commentary is never a fin
   consume(agy, { event: 'result', result: null })
   assert.equal(agy.error, 'AGY failed')
 })
+
+test('Codex workers retain sandbox restrictions without unattended approval escalation', () => {
+  for (const mode of ['read-only', 'workspace-write', 'worktree']) {
+    for (const session of [undefined, 's1']) {
+      const { args } = invocation({ agent: 'codex', mode, session }, 'check')
+      assert.equal(args[args.indexOf('--sandbox') + 1], mode === 'read-only' ? mode : 'workspace-write')
+      assert.ok(args.includes('approval_policy="never"'))
+      assert.equal(args[args.indexOf('--approvals-reviewer') + 1], 'user')
+    }
+  }
+})

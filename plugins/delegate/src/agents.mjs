@@ -52,7 +52,17 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
     if (session) args.push('--conversation', session)
     input = JSON.stringify({ event: 'user', message: { content: task } }) + '\n'
   } else {
-    args.push('exec', '--json', '--ignore-user-config', '--sandbox', read ? 'read-only' : 'workspace-write')
+    args.push(
+      'exec',
+      '--json',
+      '--ignore-user-config',
+      '-c',
+      'approval_policy="never"',
+      '--approvals-reviewer',
+      'user',
+      '--sandbox',
+      read ? 'read-only' : 'workspace-write'
+    )
   }
   for (const [flag, value] of [
     ['--model', model],
