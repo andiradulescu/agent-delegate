@@ -1,4 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, lstatSync, openSync, readlinkSync, readSync } from 'node:fs'
 import { join } from 'node:path'
@@ -144,8 +146,38 @@ export function integrationBlockers(root, cwd, base, revision) {
   return blockers
 }
 
+// With newline output Git quotes unusual filenames, so each line starts with one status tag.
+async function checkFiles(cwd) {
+  const child = spawn(
+    'git',
+    [
+      '--no-optional-locks',
+      '-c',
+      'core.untrackedCache=false',
+      '-c',
+      'core.fsmonitor=false',
+      'ls-files',
+      '-v',
+      '--cached',
+      '--others'
+    ],
+    { cwd, stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  let error = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk) => (error += chunk))
+  let problem
+  const lines = createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    if (line.startsWith('? ')) problem = 'Worktree contains ignored or untracked files'
+    else if (!line.startsWith('H ')) problem = 'Worktree index contains hidden or nonstandard entries'
+  })
+  const [code] = await once(child, 'close')
+  if (code !== 0) throw Error(error.trim() || 'Cannot inspect worktree files')
+  if (problem) throw Error(problem)
+}
+
 // Git worktree remove can discard ignored files and trusts index visibility flags.
-export function cleanupWorktree(root, cwd, branch, revision, apply) {
+export async function cleanupWorktree(root, cwd, branch, revision, apply, signal) {
   if (
     process.env.GIT_DIR ||
     process.env.GIT_WORK_TREE ||
@@ -177,14 +209,8 @@ export function cleanupWorktree(root, cwd, branch, revision, apply) {
     if (error.status !== 1) throw error
     throw Error('Worktree commit is not integrated into the original checkout')
   }
-  if (
-    git(cwd, 'ls-files', '-v', '-z')
-      .split('\0')
-      .some((record) => record && !record.startsWith('H '))
-  )
-    throw Error('Worktree index contains hidden or nonstandard entries')
-  if (git(cwd, '-c', 'core.untrackedCache=false', '-c', 'core.fsmonitor=false', 'ls-files', '--others', '-z'))
-    throw Error('Worktree contains ignored or untracked files')
+  await checkFiles(cwd)
+  signal?.throwIfAborted()
   const source = snapshot(cwd)
   if (source.files.size || source.revision.fingerprint !== revision.fingerprint)
     throw Error('Worktree has uncommitted changes or differs from the recorded delivery')

@@ -179,7 +179,7 @@ async function main() {
         console.log(values.json ? JSON.stringify(entry) : formatEvent(entry))
       return
     case 'cleanup':
-      output = jobs.cleanup(id, values.apply)
+      output = await jobs.cleanup(id, values.apply)
       if (!values.json)
         return console.log(
           [

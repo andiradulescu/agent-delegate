@@ -520,7 +520,7 @@ export function check(id, root = current) {
 }
 
 // Serialize removal with admission so no inspection or follow-up can claim the checkout.
-export function cleanup(id, apply = false, root = current) {
+export async function cleanup(id, apply = false, root = current, signal) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   let job, first, cwd
   db.exec('BEGIN IMMEDIATE')
@@ -553,7 +553,7 @@ export function cleanup(id, apply = false, root = current) {
     throw error
   }
   try {
-    const result = cleanupWorktree(root, cwd, 'delegate/' + first.id, job.revision, apply)
+    const result = await cleanupWorktree(root, cwd, 'delegate/' + first.id, job.revision, apply, signal)
     if (apply)
       db.prepare(
         "UPDATE jobs SET options=json_set(options,'$.removed',json('true')) WHERE root=? AND json_extract(options,'$.cwd')=?"

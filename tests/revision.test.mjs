@@ -265,7 +265,7 @@ test('cleanup preserves unmerged commits, local files, active jobs and the retai
   refuses(/latest/, 'first')
   refuses(/integrated/)
   git('merge', '--ff-only', 'delegate/first')
-  const mcp = (apply) => {
+  const mcp = async (apply, cancel = false) => {
     const input =
       JSON.stringify({
         id: 1,
@@ -273,23 +273,41 @@ test('cleanup preserves unmerged commits, local files, active jobs and the retai
         jsonrpc: '2.0',
         params: { name: 'cleanup_worktree', arguments: { cwd: root, id: 'last', apply } }
       }) + '\n'
-    const row = spawnSync(process.execPath, [resolve('plugins/delegate/src/mcp.mjs')], {
+    const server = spawn(process.execPath, [resolve('plugins/delegate/src/mcp.mjs')], {
       cwd,
-      env: { HOME: home, PATH: '/usr/bin:/bin' },
-      encoding: 'utf8',
-      input
+      env: { HOME: home, PATH: '/usr/bin:/bin' }
     })
-    return JSON.parse(row.stdout).result
+    const finished = once(server, 'close')
+    let output = ''
+    let errors = ''
+    server.stderr.on('data', (chunk) => (errors += chunk))
+    server.stdout.on('data', (chunk) => {
+      output += chunk
+      if (output.includes('\n')) server.stdin.end()
+    })
+    if (cancel)
+      server.stdin.end(
+        input +
+          JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }) +
+          '\n'
+      )
+    else server.stdin.write(input)
+    const [exit] = await finished
+    assert.equal(exit, 0, errors)
+    assert.equal(errors, '')
+    return cancel ? output : JSON.parse(output).result
   }
   const preview = cli('cleanup', 'last', '--json')
   assert.equal(preview.status, 0, preview.stderr)
   assert.equal(JSON.parse(preview.stdout).removed, false)
-  assert.deepEqual(JSON.parse(mcp().content[0].text), JSON.parse(preview.stdout))
-  assert.equal(mcp('true').isError, true)
+  assert.deepEqual(JSON.parse((await mcp()).content[0].text), JSON.parse(preview.stdout))
+  assert.equal((await mcp('true')).isError, true)
+  assert.equal(await mcp(true, true), '')
+  assert.equal(readFileSync(join(tree, 'tracked'), 'utf8'), 'feature')
   for (const name of ['ignored', 'untracked', 'other']) {
     writeFileSync(join(tree, name), 'keep')
     refuses(/uncommitted|ignored|untracked/)
-    assert.equal(mcp(true).isError, true)
+    assert.equal((await mcp(true)).isError, true)
     assert.equal(readFileSync(join(tree, name), 'utf8'), 'keep')
     if (name === 'other') writeFileSync(join(tree, name), 'initial')
     else unlinkSync(join(tree, name))
@@ -365,4 +383,25 @@ test('cleanup preserves unmerged commits, local files, active jobs and the retai
   assert.equal(cli('result', 'last').status, 0)
   assert.match(cli('send', 'last', 'edit').stderr, /removed/)
   assert.match(cli('cleanup', 'last', '--apply').stderr, /removed/)
+})
+
+test('cleanup scans the full index beyond the child process output buffer', async (t) => {
+  const { cleanupWorktree } = await import('../plugins/delegate/src/revision.mjs')
+  const { cwd, git, write } = repository(t)
+  // Exceed the default 1 MiB execFileSync buffer with real tracked paths.
+  const prefix = 'x'.repeat(210)
+  for (let i = 0; i < 5000; i++) write(prefix + i, 'data')
+  git('add', '.')
+  git('commit', '-qm', 'Large index')
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-large-')))
+  t.after(() => rmSync(tree, { recursive: true, force: true }))
+  git('worktree', 'add', '-q', '-b', 'delegate/large', tree)
+  const revision = snapshot(tree).revision
+  const preview = await cleanupWorktree(cwd, tree, 'delegate/large', revision, false)
+  assert.equal(preview.removed, false)
+  git('-C', tree, 'update-index', '--skip-worktree', prefix + '999')
+  await assert.rejects(
+    async () => cleanupWorktree(cwd, tree, 'delegate/large', revision, false),
+    /index contains/
+  )
 })

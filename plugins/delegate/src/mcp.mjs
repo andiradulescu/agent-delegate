@@ -208,7 +208,7 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       result = await start(a, a.id, root)
       break
     case 'cleanup_worktree':
-      result = cleanup(a.id, a.apply, root)
+      result = await cleanup(a.id, a.apply, root, signal)
       break
     case 'check_agent':
       result = check(a.id, root)
