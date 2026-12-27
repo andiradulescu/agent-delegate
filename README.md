@@ -47,7 +47,7 @@ Or run `node plugins/delegate/src/cli.mjs` directly. Other MCP clients can start
 
 ## Working with a team
 
-The [delegate skill](plugins/delegate/skills/delegate/SKILL.md) handles individual tasks. The [orchestrate skill](plugins/delegate/skills/orchestrate/SKILL.md) guides the parent through planning, independent recommendations, implementation, verification and review. The parent decides what to do next. It must remain active to coordinate further turns. A background worker can finish after the parent exits.
+The [delegate skill](plugins/delegate/skills/delegate/SKILL.md) handles individual tasks. The [orchestrate skill](plugins/delegate/skills/orchestrate/SKILL.md) guides the parent through planning, independent recommendations, implementation, verification and review. The parent decides what to do next. A worker can finish after its parent exits. Use a wake subscription when the parent should continue automatically.
 
 Run commands from the same project directory. Replace the sample IDs with those printed by the CLI.
 
@@ -69,11 +69,35 @@ Each follow-up gets a new job ID and reuses the native session. Continue from th
 | `get_agent` | `delegate result ID` or `delegate list` | Read progress, results or team history |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
 | `send_message` | `delegate send ID "task"` | Continue a session |
+| `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
 | `cancel_agent` | `delegate cancel ID` | Request termination of the worker group |
 
 Pass the absolute project directory as `cwd` to each MCP operation except `list_agents`. The plugin accepts up to two active workers across projects. Jobs using the same exact checkout directory can run together only if both are read-only. Keep each project at one canonical root. Different subdirectories are distinct scopes.
 
 Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run claude -`. The default worker deadline is 1,800 seconds. A wait returns current state after 30 seconds and leaves unfinished jobs running. Override either with `--timeout SECONDS`. The CLI exits nonzero for failed or cancelled results and incomplete waits.
+
+## Waking a parent
+
+> Ask AGY to implement the fix in a worktree. Wake this conversation when it finishes, inspect the diff and run the acceptance checks.
+
+Use `watch_agent` after `spawn_agent` or `send_message`. Supply the original absolute `cwd`, a list of explicit job `ids` and a `policy`. The plugin stores subscriptions with the jobs in SQLite. A job that finishes before registration still qualifies. No subscription is created by default.
+
+| Policy | Delivery |
+| --- | --- |
+| `on-completion` | One job succeeds or fails |
+| `on-failure` | One job fails, including a worker deadline |
+| `when-all-finished` | All specified jobs finish, in one notification |
+| `never` | Disarm the pending subscription for that set in this session |
+
+Cancelling a watched job suppresses the pending group event. Disarming a watch leaves workers running. An event already handed to a host may still arrive. Each follow-up has its own job ID.
+
+**Codex** supplies the thread ID on the MCP call. The supervisor uses `codex queue --resume` for that thread, which can start a new paid turn even after the original CLI exits. A queue receipt does not guarantee resumption. The daemon must be available and the resumed agent needs access to the plugin. If per-call identity is missing, use `wait_agent`.
+
+**Claude Code and AGY** receive a command from `watch_agent`. Run it once in the originating interactive session using Claude Monitor or AGY's non-daemon background command tool. Keep that session open. When a host reports command completion without an event, check the job status. Use `wait_agent` for headless parents or if native tools cannot start. See the [host instructions](plugins/delegate/skills/delegate/wake.md).
+
+**Terminal** users can run `delegate watch ID` or `delegate watch ID1 ID2` from the project directory. The command waits for one event and prints only IDs, statuses and fixed instructions. Use `--policy on-failure` to stay silent on success. A standalone command does not address a Codex conversation.
+
+After a notification, call `get_agent` with `cwd` and `event` to claim the results once. A duplicate receipt returns `duplicate: true`. If a session is interrupted, read the individual jobs before taking more action. For Codex, repeating the same watch in the originating thread checks its saved state. Delivery retries cover transient process launch failures. Ambiguous queue outcomes are never resent automatically. A crash during delivery may require manual reconciliation. For a stopped monitor, restart its saved command or inspect the jobs directly.
 
 ## Models and permissions
 
