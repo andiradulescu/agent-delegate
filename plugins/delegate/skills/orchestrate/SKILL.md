@@ -3,7 +3,7 @@ name: orchestrate
 description: Coordinate multiple Claude, Codex or Antigravity workers to resolve a decision or deliver and independently verify a change.
 ---
 
-You are the orchestrator. Own the conclusion and the final checks. Use the delegate MCP tools. Keep this conversation open through completion or a concrete blocker. Children do not spawn agents.
+You are the orchestrator. Own the conclusion and the final checks. Use the delegate MCP tools. For work continuing across turns follow [Parent wake-up](../delegate/wake.md). Arm watch_agent with on-completion after each developer turn or when-all-finished after launching an independent group. Use wait_agent when working synchronously or when wake-up is unavailable. Children do not spawn agents.
 
 ## Scope
 
@@ -14,7 +14,7 @@ Each task should give the role, objective, files and baseline, allowed actions, 
 ## Decisions
 
 1. Ask two workers independently for options, evidence, tradeoffs and a recommendation. Set role to advisor. Do not bias them with each other's answers.
-2. Use wait_agent with both ids. A timeout with running jobs means wait again. Examine the actual evidence. Send the strongest conflicting claim and a specific question to each relevant worker with send_message. Keep the returned turn IDs.
+2. Retrieve both results from the wake event or use wait_agent with both ids. A timeout with running jobs means wait again. Examine the actual evidence. Send the strongest conflicting claim and a specific question to each relevant worker with send_message. Keep the returned turn IDs.
 3. Test the disputed assumption where possible. Resolve by evidence, not votes. State the decision, rejected alternatives and remaining uncertainty. Stop if the user requested advice only.
 
 ## Delivery
