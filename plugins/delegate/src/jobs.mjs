@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { spawn, spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -102,6 +102,20 @@ export function catalog() {
     }
   })
 }
+// A linked Git worktree has a .git file. Each worktree owns its own checkout.
+function checkout({ cwd, mode }) {
+  if (mode === 'worktree') return cwd
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (statSync(join(dir, '.git'), { throwIfNoEntry: false })) return dir
+    if (dirname(dir) === dir) return cwd
+  }
+}
+
+function contains(parent, child) {
+  const path = relative(parent, child)
+  return path !== '..' && !path.startsWith('..' + sep)
+}
+
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
   { agent, task, mode = 'read-only', model, effort, team, role, inspect, timeout = 1800 },
@@ -130,7 +144,7 @@ export async function start(
   }
   const id = randomUUID()
   const options = { agent, mode, model, effort, session, cwd, timeout, team, role, inspect }
-  if (mode === 'worktree' && !parent) options.cwd = join(home, 'worktrees', id)
+  if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
   invocation(options, task)
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -145,7 +159,10 @@ export async function start(
     if (
       running.some((r) => {
         const other = JSON.parse(r.options)
-        return other.cwd === options.cwd && (other.mode !== 'read-only' || mode !== 'read-only')
+        if (other.mode === 'read-only' && mode === 'read-only') return false
+        const first = checkout(other)
+        const second = checkout(options)
+        return contains(first, second) || contains(second, first)
       })
     )
       throw Error('Wait for other jobs in this checkout before mixing reads and writes')

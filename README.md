@@ -74,7 +74,7 @@ Each follow-up gets a new job ID and reuses the native session. Continue from th
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
 | `cancel_agent` | `delegate cancel ID` | Request termination of the worker group |
 
-Pass the absolute project directory as `cwd` to each MCP operation except `list_agents`. The plugin accepts up to two active workers across projects. Jobs using the same exact checkout directory can run together only if both are read-only. Keep each project at one canonical root. Different subdirectories are distinct scopes.
+Pass the absolute project directory as `cwd` to each MCP operation except `list_agents`. The plugin accepts up to two active workers across projects. Jobs in one Git checkout or overlapping directories can run together only if both are read-only. Separate non-overlapping worktrees can run independently. Use the original project directory for job lookup and follow-ups.
 
 Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run claude -`. The default worker deadline is 1,800 seconds. A wait returns current state after 30 seconds and leaves unfinished jobs running. Override either with `--timeout SECONDS`. The CLI exits nonzero for failed or cancelled results and incomplete waits.
 

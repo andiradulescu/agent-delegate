@@ -1,0 +1,87 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync, execFileSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+
+function fixture(t) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-lifecycle-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const cli = (cwd, ...args) =>
+    spawnSync(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), ...args], {
+      cwd,
+      env: { HOME: home, PATH: home },
+      encoding: 'utf8',
+      timeout: 10000
+    })
+  assert.equal(cli(home, 'list').status, 0)
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  t.after(() => db.close())
+  function reserve(cwd, mode, owner = process.pid, updated = Date.now(), extra = {}) {
+    const id = randomUUID()
+    db.prepare("INSERT INTO jobs VALUES (?,?,?,'running',?,?,?,NULL,NULL,NULL)").run(
+      id,
+      cwd,
+      JSON.stringify({ cwd, mode, ...extra }),
+      updated,
+      owner,
+      updated
+    )
+    return id
+  }
+  return { home, cli, db, reserve }
+}
+
+test('writers exclude sibling directories in one checkout but not another worktree', (t) => {
+  const { home, cli, reserve } = fixture(t)
+  const repo = join(home, 'repo')
+  const worktree = join(home, 'linked')
+  const git = (...args) => execFileSync('git', args, { cwd: home, encoding: 'utf8' })
+  git('init', '-q', repo)
+  git(
+    '-C',
+    repo,
+    '-c',
+    'user.name=Andrei Radulescu',
+    '-c',
+    'user.email=andi.radulescu@gmail.com',
+    'commit',
+    '-qm',
+    'Baseline',
+    '--allow-empty'
+  )
+  git('-C', repo, 'worktree', 'add', '-q', '--detach', worktree)
+  const a = join(repo, 'a'),
+    b = join(repo, 'b')
+  mkdirSync(a)
+  mkdirSync(b)
+  symlinkSync(b, join(home, 'alias'))
+  reserve(a, 'workspace-write')
+  for (const path of [repo, b, join(home, 'alias')]) {
+    const result = cli(path, 'run', 'claude', 'check')
+    assert.match(result.stderr, /other jobs in this checkout/)
+  }
+  // An admitted job reaches executable lookup in the empty PATH.
+  assert.match(cli(worktree, 'run', 'claude', '--mode', 'workspace-write', 'check').stdout, /ENOENT/)
+})
+
+test('non-Git ancestor overlap blocks writers in both directions and permits readers', (t) => {
+  const { home, cli, reserve, db } = fixture(t)
+  const dir = join(home, 'nested')
+  mkdirSync(dir)
+  for (const [first, second] of [
+    [home, dir],
+    [dir, home]
+  ]) {
+    const id = reserve(first, 'read-only')
+    assert.match(
+      cli(second, 'run', 'claude', '--mode', 'workspace-write', 'check').stderr,
+      /other jobs in this checkout/
+    )
+    assert.match(cli(second, 'run', 'claude', 'check').stdout, /ENOENT/)
+    db.prepare('DELETE FROM jobs WHERE id=?').run(id)
+  }
+})
