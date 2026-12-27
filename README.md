@@ -66,6 +66,32 @@ delegate send JOB_ID "Address the verifier's finding about expired sessions"
 
 Each follow-up gets a new job ID and reuses the native session. Continue from the latest turn. A cancelled or failed turn can be retried if the harness supplied a usable session ID. Check the files first. A worker may have written changes before it stopped.
 
+### Continuing from another parent
+
+Use a distinct team name for each task. Once the first job exists, record the goal, constraints and next step. From another terminal or harness on the same machine, open the same project directory and read the handoff.
+
+```sh
+delegate handoff login --note "Keep the public API unchanged. Check expired sessions next."
+delegate handoff login --question "Which test covers an expired session?"
+delegate handoff login
+delegate handoff login --answer "login.test.ts covers expiry" --to QUESTION_ID
+delegate handoff login --decision "Keep the existing cookie lifetime"
+```
+
+With MCP, call `team_handoff` with `cwd` and `team`. Add one of `note`, `decision`, `question` or `answer` to append an entry. An answer also needs `to` with the question ID. Each question accepts one answer. A parent records these entries explicitly. They stay in the local jobs database and never authorize actions or send messages to workers. Keep secrets out of them.
+
+The handoff shows active jobs, latest turns and retry points. `canResume` indicates a recorded session eligible for a follow-up. The harness must still recognize that session. Read results by ID, confirm permissions and recheck the checkout before resuming. Use `delegate list --team login` for full history. Wake subscriptions stay with their original parent.
+
+### Queued follow-ups
+
+```sh
+delegate send JOB_ID --queue "After this turn, check the expired-session case too"
+```
+
+Set `queue` to `true` on MCP `send_message` for the same behavior. The call returns a separate job ID immediately. Wait on or watch that ID. One follow-up can wait per active worker. It inherits the session, mode, checkout and criteria after the preceding turn completes. Completion alone does not establish that checks passed. Wait for the evidence before requesting work that depends on a verdict.
+
+The next worker deadline starts when its turn starts. Cancelling the queued ID leaves the current turn running. Cancelling the current turn cancels the waiting message. A failed turn or missing session prevents launch. The waiting process keeps the message in memory. An interrupted queue cannot replay it after restart.
+
 ### Verification
 
 Repeat `--criterion` or pass an ordered `criteria` array to MCP `spawn_agent`. Delegate saves these checks with the job and sends them to follow-ups and inspections. Keep secrets out of the criteria. Use `--inspect` with the latest completed developer job ID from either write mode. Add `--role verifier` to get an `assessment` with evidence and a status for each numbered check, starting at 1. Incomplete or malformed reports count as `unverified`.
@@ -105,11 +131,12 @@ Cleanup refuses locked worktrees, hidden index entries, local changes, untracked
 | --- | --- | --- |
 | `list_agents` | `delegate agents` | Probe installed CLI versions |
 | `spawn_agent` | `delegate run AGENT --background "task"` | Start a worker |
+| `team_handoff` | `delegate handoff TEAM` | Recover current turns, decisions and open questions |
 | `get_agent` | `delegate result ID` or `delegate list` | Read progress, results or team history |
 | `check_agent` | `delegate check ID` | Check developer evidence and integration blockers |
 | `cleanup_worktree` | `delegate cleanup ID [--apply]` | Preview or remove an integrated worktree |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
-| `send_message` | `delegate send ID "task"` | Continue a session |
+| `send_message` | `delegate send ID [--queue] "task"` | Continue a session or queue a follow-up |
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
 | `cancel_agent` | `delegate cancel ID` | Request termination of the worker group |
 
