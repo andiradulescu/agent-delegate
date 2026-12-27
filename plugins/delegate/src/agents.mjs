@@ -1,0 +1,102 @@
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+
+export const agents = ['claude', 'agy', 'codex']
+
+export function invocation({ agent, mode = 'read-only', model, effort, session }, task) {
+  if (!agents.includes(agent)) throw Error('Expected claude, agy or codex')
+  if (!['read-only', 'workspace-write', 'worktree'].includes(mode)) throw Error('Invalid mode')
+  if (!task?.trim()) throw Error('A task is required')
+  const read = mode === 'read-only'
+  const args = []
+  let input = task
+  if (agent === 'claude') {
+    args.push('-p', '--verbose', '--output-format', 'stream-json', '--strict-mcp-config',
+      '--disable-slash-commands', '--permission-mode', read ? 'dontAsk' : 'acceptEdits',
+      '--tools', read ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write,Bash')
+    if (read) args.push('--restricted')
+    else args.push('--settings', JSON.stringify({ sandbox: { enabled: true,
+      allowUnsandboxedCommands: false, failIfUnavailable: true } }))
+    if (session) args.push('--resume', session)
+  } else if (agent === 'agy') {
+    const deny = ['mcp(*)', 'execute_url(*)', 'download_url(*)']
+    if (read) deny.push('write_file(*)', 'command(*)')
+    args.push('--no-server', '--sandbox', '--disable-slash-commands',
+      '--input-format', 'stream-json', '--output-format', 'stream-json',
+      '--mode', read ? 'plan' : 'accept-edits',
+      '--settings', JSON.stringify({enableTerminalSandbox:true, permissions:{deny}}))
+    if (session) args.push('--conversation', session)
+    input = JSON.stringify({event:'user', message:{content:task}}) + '\n'
+  } else {
+    args.push('exec', '--json', '--ignore-user-config', '--sandbox', read ? 'read-only' : 'workspace-write')
+  }
+  for (const [flag, value] of [['--model',model],['--effort',effort]]) {
+    if (value !== undefined) {
+      if (!value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
+      args.push(flag, value)
+    }
+  }
+  if (agent === 'codex') {
+    if (session) args.push('resume', session)
+    args.push('-')
+  }
+  return {args,input}
+}
+
+export function consume(state, e) {
+  if (e.type === 'thread.started') state.session = e.thread_id
+  if (e.type === 'item.completed' && e.item?.type === 'agent_message') state.result = e.item.text
+  if (e.type === 'turn.failed') state.error = e.error?.message || 'Codex turn failed'
+  if (e.type === 'turn.completed') state.done = true
+  if (e.event === 'init') {
+    state.session = e.conversation_id
+    state.modelUsed = e.init?.model
+  }
+  if (e.event === 'result') {
+    const r = e.result
+    state.session = r.conversation_id || state.session
+    state.result = r.response
+    if (r.status !== 'SUCCESS' || r.error) state.error = r.error || r.status || 'AGY failed'
+    state.done = true
+  }
+  if (e.type === 'result') {
+    state.session = e.session_id
+    state.modelUsed = Object.keys(e.modelUsage ?? {})
+    state.result = e.result
+    if (e.is_error || e.subtype !== 'success') state.error = e.result || e.subtype || 'Claude failed'
+    state.done = true
+  }
+}
+
+export async function execute(options, task, started = () => {}, progress = () => {}) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  const {args,input} = invocation(options, task)
+  const env = {...process.env, DELEGATE_CHILD:'1'}
+  delete env.CLAUDECODE
+  const child = spawn(options.agent, args, {cwd:options.cwd, env, detached:true})
+  const state = {}
+  let diagnostic = ''
+  const diagnosticLimit = 4096
+  const closed = new Promise((resolve,reject) => {
+    child.once('error', reject)
+    child.once('close', (code,signal) => resolve(signal || code))
+  })
+  child.stdin.on('error', error => { diagnostic += error.message })
+  child.stderr.setEncoding('utf8').on('data', data => { diagnostic = (diagnostic + data).slice(-diagnosticLimit) })
+  if (child.pid) started(child.pid)
+  createInterface({input:child.stdout}).on('line', line => {
+    try {
+      const e = JSON.parse(line)
+      consume(state,e)
+      progress(e.type || e.event)
+    } catch (error) {
+      state.error = 'Invalid worker output: ' + error.message
+    }
+  })
+  child.stdin.end(input)
+  const exit = await closed
+  if (exit || state.error || !state.done || !state.result?.trim() || !state.session) {
+    throw Error(String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')')
+  }
+  return state
+}

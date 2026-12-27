@@ -1,0 +1,20 @@
+{
+  "name": "delegate",
+  "version": "0.1.0",
+  "description": "Delegate local tasks to Claude Code, Codex and Antigravity.",
+  "author": {
+    "name": "Andrei Radulescu",
+    "email": "andi.radulescu@gmail.com"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent Delegate",
+    "shortDescription": "Delegate local tasks to Claude Code, Codex and Antigravity.",
+    "category": "Coding",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ]
+  }
+}
