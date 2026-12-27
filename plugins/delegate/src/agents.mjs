@@ -87,6 +87,22 @@ export async function execute(options, task, {signal, progress, started} = {}) {
   const {args,input} = invocation(options, task)
   const env = {...process.env, DELEGATE_CHILD:'1'}
   delete env.CLAUDECODE
+  const port = env.DELEGATE_OTLP_PORT
+  if (port) {
+    if (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535) throw Error('Invalid DELEGATE_OTLP_PORT')
+    const endpoint = 'http://127.0.0.1:'+port
+    if (options.agent === 'claude') Object.assign(env,{
+      CLAUDE_CODE_ENABLE_TELEMETRY:'1', OTEL_LOGS_EXPORTER:'otlp', OTEL_LOG_USER_PROMPTS:'0',
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL:'http/json', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:endpoint+'/v1/logs'
+    })
+    if (options.agent === 'agy') Object.assign(env,{
+      ANTIGRAVITY_OTEL_ENABLED:'true', ANTIGRAVITY_OTEL_LOGS_EXPORTER:'otlp',
+      ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT:endpoint, ANTIGRAVITY_OTEL_EXPORTER_OTLP_INSECURE:'true'
+    })
+    if (options.agent === 'codex') args.splice(1,0,'-c',
+      'otel.exporter={otlp-http={endpoint="'+endpoint+'/v1/logs",protocol="json"}}',
+      '-c','otel.log_sse_deltas=false','-c','otel.tool_result.max_bytes=0','-c','otel.log_user_prompt=false')
+  }
   const child = spawn(options.agent, args, {cwd:options.cwd, env, detached:true})
   const state = {}
   let diagnostic = '', failure, timer
