@@ -112,7 +112,9 @@ test('all hosts and MCP advertise the package version', async (t) => {
   for (const host of ['claude', 'codex', 'antigravity'])
     assert.equal(json('plugins/delegate/.' + host + '-plugin/plugin.json').version, version)
   assert.equal(json('.claude-plugin/marketplace.json').plugins[0].version, version)
-  const init = fixture(t)('mcp', [], '{"jsonrpc":"2.0","id":0,"method":"initialize"}\n')
+  const run = fixture(t)
+  assert.equal(run('cli', ['--version']).stdout.trim(), version)
+  const init = run('mcp', [], '{"jsonrpc":"2.0","id":0,"method":"initialize"}\n')
   assert.equal(JSON.parse(init.stdout).result.serverInfo.version, version)
 })
 

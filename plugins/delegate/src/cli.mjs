@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+import { version } from './version.mjs'
 import { parseArgs } from 'node:util'
 import { text } from 'node:stream/consumers'
 
 const help = `Agent Delegate · local coding agents
 
+  delegate --version                      Print the Delegate version
   delegate doctor [agent]                 Check installation, login and worker flags
   delegate agents                         Check installed CLIs
   delegate run <agent> <task>             Run claude, codex or agy
@@ -88,6 +90,7 @@ function unsuccessful(job) {
 }
 
 async function main() {
+  if (process.argv.length === 3 && process.argv[2] === '--version') return console.log(version)
   const entries = ['max-turns', 'max-tokens', 'note', 'decision', 'question', 'answer', 'to']
   const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
   const {
