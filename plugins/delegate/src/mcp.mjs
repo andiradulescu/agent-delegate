@@ -5,6 +5,7 @@ import {isAbsolute} from 'node:path'
 import {start,wait,get,list,catalog,cancel} from './jobs.mjs'
 import {agents} from './agents.mjs'
 
+const version = '0.3.0'
 const string = {type:'string',minLength:1}
 const seconds = {type:'integer',minimum:1,maximum:Math.floor(0x7fffffff/1000)}
 const cwd = {...string,description:'Absolute path of the project root. Use the same path for all operations.'}
@@ -63,7 +64,7 @@ async function handle({id,method,params}) {
     let result
     if (method === 'initialize') {
       result = {protocolVersion:versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
-        capabilities:{tools:{}},serverInfo:{name:'delegate',version:'0.2.0'}}
+        capabilities:{tools:{}},serverInfo:{name:'delegate',version}}
     } else if (method === 'ping') result = {}
     else if (method === 'tools/list') result = {tools:process.env.DELEGATE_CHILD ? [] : tools}
     else if (method === 'tools/call' && !process.env.DELEGATE_CHILD) {

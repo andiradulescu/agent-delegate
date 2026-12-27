@@ -3,10 +3,12 @@ import {randomUUID} from 'node:crypto'
 import {mkdirSync,realpathSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
-import {spawn,spawnSync,execFileSync} from 'node:child_process'
+import {spawn,spawnSync,execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {invocation,execute,agents} from './agents.mjs'
 
+const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
 const current = realpathSync(process.cwd())
 const pollMs = 250
@@ -119,11 +121,11 @@ export async function start({agent,task,mode='read-only',model,effort,team,role,
     })
     db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid,id)
     worker.unref()
-    return get(id,root)
   } catch (error) {
-    update(id,'failed',{error:error.message})
+    db.prepare("UPDATE jobs SET status='failed',output=? WHERE id=? AND status='queued'").run(JSON.stringify({error:error.message}),id)
     throw error
   }
+  return get(id,root)
 }
 
 export function cancel(id,root=current) {
@@ -154,12 +156,22 @@ export async function supervise(id,task) {
   const cancelRun = () => controller.abort(Error('Cancelled'))
   process.on('SIGTERM',cancelRun)
   const cancelled = () => db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status === 'cancelling'
-  const watcher = setInterval(() => { if (cancelled()) cancelRun() },pollMs)
-  const heartbeat = setInterval(() => db.prepare('UPDATE jobs SET updated=? WHERE id=?').run(Date.now(),id),heartbeatMs)
+  let lastBeat = Date.now()
+  const watcher = setInterval(() => {
+    try {
+      if (cancelled()) cancelRun()
+      if (Date.now() - lastBeat >= heartbeatMs) {
+        lastBeat = Date.now()
+        db.prepare('UPDATE jobs SET updated=? WHERE id=?').run(lastBeat,id)
+      }
+    } catch (error) {
+      controller.abort(error)
+    }
+  },pollMs)
   const deadline = setTimeout(() => controller.abort(Error('Worker deadline exceeded')),job.timeout*1000)
   try {
     if (job.mode === 'worktree' && !job.parent) {
-      execFileSync('git',['worktree','add','-b','delegate/'+id,job.cwd,'HEAD'],{stdio:'pipe'})
+      await run('git',['worktree','add','-b','delegate/'+id,job.cwd,'HEAD'],{signal:controller.signal})
     }
     let previous
     const progress = (event,session) => {
@@ -170,11 +182,11 @@ export async function supervise(id,task) {
         .run(event,Date.now(),job.session??null,id)
     }
     const answer = await execute(job,task,{signal:controller.signal,progress})
-    update(id,'completed',answer)
+    if (cancelled()) update(id,'cancelled',{})
+    else update(id,'completed',answer)
   } catch (error) {
     update(id,cancelled() ? 'cancelled' : 'failed',{error:error.message})
   } finally {
-    clearInterval(heartbeat)
     clearInterval(watcher)
     clearTimeout(deadline)
     process.off('SIGTERM',cancelRun)

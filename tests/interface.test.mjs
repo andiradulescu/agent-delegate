@@ -67,3 +67,13 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
   const nested=run('mcp',[],requests.split('\n')[1]+'\n',{DELEGATE_CHILD:'1'})
   assert.deepEqual(JSON.parse(nested.stdout).result.tools,[])
 })
+
+test('all hosts and MCP advertise the package version', async t=>{
+  const {readFileSync}=await import('node:fs')
+  const json=path=>JSON.parse(readFileSync(path,'utf8'))
+  const version=json('package.json').version
+  for (const host of ['claude','codex','antigravity']) assert.equal(json('plugins/delegate/.'+host+'-plugin/plugin.json').version,version)
+  assert.equal(json('.claude-plugin/marketplace.json').plugins[0].version,version)
+  const init=fixture(t)('mcp',[],'{"jsonrpc":"2.0","id":0,"method":"initialize"}\n')
+  assert.equal(JSON.parse(init.stdout).result.serverInfo.version,version)
+})

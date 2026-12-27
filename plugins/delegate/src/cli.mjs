@@ -13,7 +13,7 @@ const help = `Agent Delegate · local coding agents
   delegate cancel <id>                    Request cancellation
 
 Run options
-  --model ID       Native model or alias (defaults to the harness setting)
+  --model ID       Native model or alias (omit for the worker default)
   --effort LEVEL   Passed to the harness unchanged
   --mode MODE      read-only (default), workspace-write or worktree
   --inspect ID     Review a finished worktree job from this project
@@ -84,6 +84,8 @@ async function main() {
       } finally { process.off('SIGINT',stop) }
     }
   }
+  if (action === 'result' && ['cancelled','failed'].includes(output.status)) process.exitCode = 1
+  if (action === 'wait' && output.some(job => job.status !== 'completed')) process.exitCode = 1
   if (values.json) console.log(JSON.stringify(output,null,2))
   else if (Array.isArray(output)) console.log(output.map(display).join('\n') || 'No jobs in this project.')
   else console.log(display(output))
