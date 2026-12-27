@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 
 export const agents = ['claude', 'agy', 'codex']
@@ -120,7 +121,22 @@ export function consume(state, e) {
 
 // Give descendants time to flush pipes after exit or termination.
 const drainMs = 2000
+// Check group exit on the same cadence as job cancellation.
+const pollMs = 250
 const diagnosticLimit = 4096
+
+// A stale process group number is evidence against releasing a checkout, never authority to kill it.
+export function processPresent(pid) {
+  if (!pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error.code === 'ESRCH') return false
+    if (error.code === 'EPERM') return true
+    throw error
+  }
+}
 
 function signalGroup(pid, signal) {
   try {
@@ -171,13 +187,34 @@ export async function execute(options, task, { signal, progress, onSpawn } = {})
       )
   }
   const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
+  return runChild(child, input, { signal, progress, onSpawn })
+}
+
+export async function runChild(child, input, { signal, progress, onSpawn } = {}) {
   const state = {}
-  let diagnostic = '',
+  let groupExited,
+    diagnostic = '',
     failure,
     timer
+  // Start at leader exit. Redirected streams can close while descendants still hold the checkout.
+  async function finishGroup() {
+    const pid = child.pid
+    // The original leader has been reaped. A live leader with that PID belongs to another group.
+    if (!processPresent(-pid) || processPresent(pid)) return
+    signalGroup(pid, 'SIGTERM')
+    const deadline = Date.now() + drainMs
+    while (processPresent(-pid) && !processPresent(pid)) {
+      if (Date.now() >= deadline) {
+        signalGroup(pid, 'SIGKILL')
+        break
+      }
+      await sleep(pollMs)
+    }
+    while (processPresent(-pid) && !processPresent(pid)) await sleep(pollMs)
+  }
   function drain() {
     timer ??= setTimeout(() => {
-      if (child.pid) signalGroup(child.pid, 'SIGKILL')
+      if (!groupExited && child.pid) signalGroup(child.pid, 'SIGKILL')
       child.stdout.destroy()
       child.stderr.destroy()
       child.stdin.destroy()
@@ -185,13 +222,18 @@ export async function execute(options, task, { signal, progress, onSpawn } = {})
   }
   function stop(reason) {
     failure ??= reason
-    if (child.pid) signalGroup(child.pid, 'SIGTERM')
+    if (!groupExited && child.pid) signalGroup(child.pid, 'SIGTERM')
     drain()
   }
   const abort = () => stop(signal.reason)
   const closed = new Promise((resolve, reject) => {
     child.once('error', reject)
-    child.once('exit', drain)
+    child.once('exit', () => {
+      groupExited = finishGroup().catch((error) => {
+        failure ??= error
+      })
+      drain()
+    })
     child.once('close', (code, sig) => resolve(sig || code))
   })
   signal?.addEventListener('abort', abort, { once: true })
@@ -225,6 +267,7 @@ export async function execute(options, task, { signal, progress, onSpawn } = {})
       stop(error)
     }
     const exit = await closed
+    await groupExited
     if (failure) throw failure
     if (exit || state.error || !state.done || !state.result?.trim() || !state.session) {
       throw Error(
@@ -235,6 +278,5 @@ export async function execute(options, task, { signal, progress, onSpawn } = {})
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
-    if (failure && child.pid) signalGroup(child.pid, 'SIGKILL')
   }
 }

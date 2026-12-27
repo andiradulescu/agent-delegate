@@ -7,7 +7,7 @@ import { spawn, spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { setup, subscribe, dispatch, deliverPending, acknowledge } from './wake.mjs'
-import { invocation, execute, agents } from './agents.mjs'
+import { invocation, execute, agents, processPresent } from './agents.mjs'
 
 const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
@@ -30,25 +30,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
 setup(db)
 
 function update(id, status, output) {
-  db.prepare('UPDATE jobs SET status=?,output=?,updated=? WHERE id=?').run(
-    status,
-    JSON.stringify(output),
-    Date.now(),
-    id
-  )
-}
-
-// A stale process group number is evidence against releasing a checkout, never authority to kill it.
-function processPresent(pid) {
-  if (!pid) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    if (error.code === 'ESRCH') return false
-    if (error.code === 'EPERM') return true
-    throw error
-  }
+  // A concurrent cancellation wins until the terminal update commits.
+  db.prepare(
+    `UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE ? END,
+    output=CASE WHEN status='cancelling' THEN '{}' ELSE ? END,updated=? WHERE id=?`
+  ).run(status, JSON.stringify(output), Date.now(), id)
 }
 
 function recover() {
@@ -310,10 +296,9 @@ export async function supervise(id, task) {
       if (!result.changes) throw Error('Worker no longer owns this job')
     }
     const answer = await execute(job, task, { signal: controller.signal, progress, onSpawn })
-    if (cancelled()) update(id, 'cancelled', {})
-    else update(id, 'completed', answer)
+    update(id, 'completed', answer)
   } catch (error) {
-    update(id, cancelled() ? 'cancelled' : 'failed', { error: error.message })
+    update(id, 'failed', { error: error.message })
   } finally {
     clearInterval(watcher)
     clearTimeout(deadline)
