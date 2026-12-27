@@ -54,7 +54,9 @@ The [delegate skill](plugins/delegate/skills/delegate/SKILL.md) handles individu
 Run commands from the same project directory. Replace the sample IDs with those printed by the CLI.
 
 ```sh
-delegate run codex --background --mode worktree --team login --role developer "Fix the failing login test"
+delegate run codex --background --mode worktree --team login --role developer \
+  --criterion "Expired sessions require login" --criterion "Valid sessions stay active" \
+  "Fix the failing login test"
 delegate list --team login
 delegate wait JOB_ID
 delegate run claude --inspect JOB_ID --role verifier "Check the login behavior against the spec"
@@ -63,6 +65,18 @@ delegate send JOB_ID "Address the verifier's finding about expired sessions"
 ```
 
 Each follow-up gets a new job ID and reuses the native session. Continue from the latest turn. A cancelled or failed turn can be retried if the harness supplied a usable session ID. Check the files first. A worker may have written changes before it stopped.
+
+### Verification
+
+Repeat `--criterion` or pass an ordered `criteria` array to MCP `spawn_agent`. Delegate saves these checks with the job and sends them to follow-ups and inspections. Keep secrets out of the criteria. Use `--inspect` with the latest completed developer job ID from either write mode. Add `--role verifier` to get an `assessment` with evidence and a status for each numbered check, starting at 1. Incomplete or malformed reports count as `unverified`.
+
+A completed worker can report a failed check. Read the evidence and run any missing checks. The CLI returns a nonzero exit code for failed or unverified criteria and for stale or unavailable inspections. MCP callers should require `freshness: current` and check every assessment row for `pass`. Use `delegate result REVIEW_ID --json` or `get_agent` by ID before integration. Job lists and activity logs do not recheck the checkout.
+
+Delegate records the Git baseline and final revision for each successful write turn. `changedPaths` covers observed differences during that turn, including concurrent edits. It cannot establish authorship. Inspections require a recorded revision. A job with `revisionError` needs manual review.
+
+Delegate compares HEAD, staging state and Git-visible dirty and untracked files across the checkout at inspection start, finish and result retrieval. A mismatch invalidates the assessment. The raw answer remains available as history. These checks do not lock the checkout, cover ignored files or detect changes undone between checks.
+
+### Commands
 
 | MCP tool | CLI | Purpose |
 | --- | --- | --- |
