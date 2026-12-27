@@ -84,6 +84,21 @@ After a fix, start fresh inspections with the new developer ID. Missing evidence
 
 The CLI exits nonzero for blockers. For worktrees it also checks that both checkouts are clean, the original HEAD still matches the starting commit and the worktree has commits descending from that base. A clean report covers those checks only. Inspect the diff, run integration tests and obtain authorization before merging. The command never merges or removes files.
 
+### Worktree cleanup
+
+After integration, run these commands from the original project with the latest completed developer job ID. Review the path and commit IDs before applying.
+
+```sh
+delegate cleanup JOB_ID
+delegate cleanup JOB_ID --apply
+```
+
+With MCP, call `cleanup_worktree` with `cwd` and `id` to preview. Set `apply` to the boolean `true` only with explicit permission. Cleanup keeps the branch and job history. Removed sessions cannot resume.
+
+The linked checkout must still match the recorded clean delivery on its original Delegate branch. The current branch in the original checkout must contain that commit in its history. Squash merges, rebases or commits made after delivery may require manual inspection and cleanup.
+
+Cleanup refuses locked worktrees, hidden index entries, local changes, untracked or ignored files and conflicting Delegate jobs. Stop external writers first. Delegate cannot lock out editors or other Git processes. It runs `git worktree remove` without force.
+
 ### Commands
 
 | MCP tool | CLI | Purpose |
@@ -92,6 +107,7 @@ The CLI exits nonzero for blockers. For worktrees it also checks that both check
 | `spawn_agent` | `delegate run AGENT --background "task"` | Start a worker |
 | `get_agent` | `delegate result ID` or `delegate list` | Read progress, results or team history |
 | `check_agent` | `delegate check ID` | Check developer evidence and integration blockers |
+| `cleanup_worktree` | `delegate cleanup ID [--apply]` | Preview or remove an integrated worktree |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
 | `send_message` | `delegate send ID "task"` | Continue a session |
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
@@ -160,7 +176,7 @@ AGY workers request review for commands and use `accept-edits` for implementatio
 
 A worker's effective access depends on native file tools, shell restrictions and host approval policies. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
 
-Worktrees and branches remain for inspection. Integrate changes deliberately and use Git's normal worktree removal command after preserving the work. No automatic merge or cleanup runs.
+Worktrees and branches remain for inspection. Delegate never merges or cleans up automatically.
 
 Workers use Claude print mode, Codex exec or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
 

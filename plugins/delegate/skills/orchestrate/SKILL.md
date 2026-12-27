@@ -25,4 +25,6 @@ Each task should give the role, objective, files and baseline, allowed actions, 
 4. Send confirmed failures to the developer's latest completed turn. Recheck affected criteria and the revised diff. If the same issue persists, investigate the cause and change the approach. Stop when blocked by unavailable access or an unresolved user decision.
 5. Run check_agent on the latest developer ID before integration. Read blockers and prior failures. Fetch free-form reviews by ID and resolve their findings separately. Require current freshness and check the evidence for every numbered assessment. Repeat stale reviews against the latest delivery. Verify the integrated diff and run the complete applicable checks. Report what changed, what passed, unresolved risks and any retained worktrees. Never treat a completed job as proof the change passed.
 
+After integration, preview cleanup_worktree with the latest developer ID and original cwd. Show the path and retained branch. Only set apply to true when the user explicitly authorizes removing that worktree. Leave blocked checkouts intact.
+
 If interrupted, cancel active jobs when requested and record the latest job IDs, checkout paths, completed checks and remaining work. On restart use get_agent before repeating work. A failed or cancelled turn may have changed files.
