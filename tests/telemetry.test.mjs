@@ -26,11 +26,12 @@ test('two HTTP receivers get identical OTLP bytes without inbound credentials or
     {eventName:'worker.started',body:{stringValue:'private'}}
   ]}]}]}))
   const headers = {'content-type':'application/json','content-encoding':'gzip',authorization:'private'}
-  const response = await fetch(url+'/v1/logs',{method:'POST',body,headers})
+  const signal='/agy/12345678-0000-0000-0000-000000000000/v1/logs'
+  const response = await fetch(url+signal,{method:'POST',body,headers})
   assert.equal(response.status,200)
   assert.deepEqual(received,[['/v1/logs',undefined,body],['/v1/logs',undefined,body]])
   assert.equal(events.length,2)
-  assert.ok(events.every(e => e[1]==='worker.started' && e[4]===200))
+  assert.ok(events.every(e => e[0]===signal && e[1]==='worker.started' && e[4]===200))
   assert.ok(!JSON.stringify(events).includes('private'))
   assert.throws(()=>destination('https://example.com'))
   const proto = Buffer.from([10,0])

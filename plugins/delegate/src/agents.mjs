@@ -50,7 +50,7 @@ export function consume(state, e) {
     if (e.model) state.modelsUsed = [e.model]
   }
   if (e.type === 'thread.started') state.session = e.thread_id
-  if (e.type === 'item.completed' && e.item?.type === 'agent_message') state.result = e.item.text
+  if (e.type === 'item.completed' && e.item?.type === 'agent_message' && e.item.phase !== 'commentary') state.result = e.item.text
   if (e.type === 'turn.failed') state.error = e.error?.message || 'Codex turn failed'
   if (e.type === 'turn.completed') state.done = true
   if (e.event === 'init') {
@@ -77,7 +77,7 @@ export function consume(state, e) {
 const drainMs = 2000
 const diagnosticLimit = 4096
 
-export function signalGroup(pid, signal) {
+function signalGroup(pid, signal) {
   try {
     process.kill(-pid, signal)
   } catch (error) {
@@ -85,7 +85,7 @@ export function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, {signal, progress, started} = {}) {
+export async function execute(options, task, {signal, progress} = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const {args,input} = invocation(options, task)
@@ -94,7 +94,7 @@ export async function execute(options, task, {signal, progress, started} = {}) {
   const port = env.DELEGATE_OTLP_PORT
   if (port) {
     if (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535) throw Error('Invalid DELEGATE_OTLP_PORT')
-    const endpoint = 'http://127.0.0.1:'+port
+    const endpoint = 'http://127.0.0.1:'+port+'/'+options.agent+'/'+options.id
     if (options.agent === 'claude') Object.assign(env,{
       CLAUDE_CODE_ENABLE_TELEMETRY:'1', OTEL_LOGS_EXPORTER:'otlp', OTEL_LOG_USER_PROMPTS:'0',
       OTEL_EXPORTER_OTLP_LOGS_PROTOCOL:'http/json', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:endpoint+'/v1/logs'
@@ -150,7 +150,6 @@ export async function execute(options, task, {signal, progress, started} = {}) {
   })
   try {
     try {
-      if (child.pid) started?.(child.pid)
       child.stdin.end(input)
     } catch (error) {
       stop(error)

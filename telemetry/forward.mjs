@@ -4,7 +4,6 @@ import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {mkdirSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {isIP} from 'node:net'
 
 // Bound both compressed and expanded batches. Never save raw OTLP payloads.
 const maxBytes = 8 * 1024 * 1024
@@ -13,7 +12,7 @@ const paths = ['/v1/logs','/v1/traces','/v1/metrics']
 
 export function destination(value) {
   const url = new URL(value)
-  if (url.protocol !== 'http:' || !isIP(url.hostname) || url.hostname !== '127.0.0.1' ||
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' ||
     url.username || url.password || url.search || url.hash || !['/',...paths].includes(url.pathname))
     throw Error('Expected http://127.0.0.1:PORT with an optional OTLP signal path')
   return url
@@ -26,7 +25,8 @@ export function forwarder(targets,record) {
       res.end(type === 'application/json' ? '{}' : '')
     }
     const type = req.headers['content-type']?.split(';')[0] ?? ''
-    if (req.method !== 'POST' || !paths.includes(req.url)) return reply(404)
+    const signal = req.url.replace(/^\/(claude|codex|agy)\/[0-9a-f-]{36}(?=\/v1\/)/,'')
+    if (req.method !== 'POST' || !paths.includes(signal)) return reply(404)
     if (!['application/json','application/x-protobuf'].includes(type)) return reply(415)
     const encoding = req.headers['content-encoding'] ?? 'identity'
     if (!['identity','gzip'].includes(encoding)) return reply(415)
@@ -53,12 +53,12 @@ export function forwarder(targets,record) {
         }
       }
       if (!events.size) events.set('batch',1)
-      const endpoints = targets.filter(t => t.pathname === '/' || t.pathname === req.url)
+      const endpoints = targets.filter(t => t.pathname === '/' || t.pathname === signal)
       if (!endpoints.length) return reply(404)
       const statuses = await Promise.all(endpoints.map(async target => {
         let status
         try {
-          const response = await fetch(new URL(req.url,target),{
+          const response = await fetch(new URL(signal,target),{
             method:'POST',body,redirect:'error',signal:AbortSignal.timeout(sendTimeout),
             headers:{'content-type':type,'content-encoding':encoding,'x-delegate-hop':'1'}
           })
@@ -85,7 +85,7 @@ if (import.meta.main) {
   db.exec('CREATE TABLE IF NOT EXISTS deliveries(time INTEGER,signal TEXT,event TEXT,count INTEGER,target TEXT,status INTEGER,bytes INTEGER)')
   const [port,...args] = process.argv.slice(2)
   if (port === 'search') {
-    console.table(db.prepare("SELECT datetime(time/1000,'unixepoch') as utc,signal,event,count,target,status,bytes FROM deliveries WHERE event LIKE ? ORDER BY rowid DESC LIMIT 50").all('%'+(args[0]??'')+'%'))
+    console.table(db.prepare("SELECT datetime(time/1000,'unixepoch') as utc,signal,event,count,target,status,bytes FROM deliveries WHERE event LIKE ?1 OR signal LIKE ?1 ORDER BY rowid DESC LIMIT 50").all({'?1':'%'+(args[0]??'')+'%'}))
   } else {
     const targets = args.map(destination)
     if (!targets.length || !Number.isInteger(Number(port)) || Number(port)<1 || targets.some(t => Number(t.port||80)===Number(port)))

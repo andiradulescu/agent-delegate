@@ -40,3 +40,21 @@ test('incomplete Claude and Codex turns never become successful answers', () => 
   assert.equal(codex.result,undefined)
   assert.equal(codex.error,'boom')
 })
+
+test('session identifiers arrive before completion and commentary is never a final result',()=>{
+  const state={}
+  consume(state,{type:'thread.started',thread_id:'t1'})
+  consume(state,{type:'item.completed',item:{type:'agent_message',phase:'commentary',text:'not done'}})
+  assert.equal(state.session,'t1')
+  assert.equal(state.result,undefined)
+  consume(state,{type:'item.completed',item:{type:'agent_message',phase:'final_answer',text:'verified'}})
+  consume(state,{type:'turn.completed'})
+  assert.equal(state.result,'verified')
+  const claude={}
+  consume(claude,{type:'system',subtype:'init',session_id:'s1',model:'native'})
+  assert.equal(claude.session,'s1')
+  assert.deepEqual(claude.modelsUsed,['native'])
+  const agy={}
+  consume(agy,{event:'result',result:null})
+  assert.equal(agy.error,'AGY failed')
+})
