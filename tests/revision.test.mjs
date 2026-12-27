@@ -379,6 +379,16 @@ test('cleanup preserves unmerged commits, local files, active jobs and the retai
   }
   // A dead owner must not leave the checkout reserved.
   db.prepare('INSERT INTO cleanups VALUES (?,?,?)').run(tree, root, child.pid)
+  add.run(
+    'skipped',
+    root,
+    JSON.stringify({ cwd: tree, mode: 'worktree', queue: true }),
+    'cancelled',
+    1,
+    1,
+    '{}',
+    'last'
+  )
   const applied = cli('cleanup', 'last', '--apply', '--json')
   assert.equal(applied.status, 0, applied.stderr)
   assert.equal(JSON.parse(applied.stdout).removed, true)

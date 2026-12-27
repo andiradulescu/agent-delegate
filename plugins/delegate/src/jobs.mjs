@@ -171,6 +171,16 @@ export function list(team, root = current) {
 // A failed launch without a worker event leaves its parent available for retry.
 const continued = "(status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)"
 
+// A queued message that never acquired a session could not have touched the checkout.
+function hasLaterTurn(root, id) {
+  return db
+    .prepare(
+      `SELECT 1 FROM jobs WHERE root=? AND parent=? AND
+    (${continued} OR json_extract(options,'$.queue') IS NOT 1 OR json_extract(options,'$.session') IS NOT NULL)`
+    )
+    .get(root, id)
+}
+
 export function handoff(team, input, root = current) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   const kinds = ['note', 'decision', 'question', 'answer'].filter((key) => input[key] !== undefined)
@@ -185,7 +195,7 @@ export function handoff(team, input, root = current) {
       .prepare(
         `SELECT id, parent, status, event, options FROM jobs AS turn
       WHERE root=? AND json_extract(options,'$.team')=?
-      AND NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND ${continued})
+      AND (status IN ('queued','running','cancelling') OR NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND ${continued}))
       ORDER BY turn.rowid`
       )
       .all(root, team)
@@ -281,7 +291,7 @@ function checkCleanup({ cwd, mode }) {
 
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
-  { agent, task, mode = 'read-only', model, effort, team, role, inspect, criteria, timeout = 1800 },
+  { agent, task, mode = 'read-only', model, effort, team, role, inspect, criteria, queue, timeout = 1800 },
   parent = null,
   root = current
 ) {
@@ -294,10 +304,15 @@ export async function start(
     session
   if (parent) {
     const prior = get(parent, root)
-    if (active.includes(prior.status) || !prior.session) {
+    if (queue) {
+      if (prior.status === 'queued' && prior.queue) throw Error('Cannot chain queued follow-ups')
+      if (!['running', 'queued', 'completed'].includes(prior.status))
+        throw Error('Cannot queue after an unsuccessful turn')
+    } else if (active.includes(prior.status) || !prior.session) {
       throw Error('Wait for a terminal job with a native session ID')
     }
     ;({ agent, mode, model, effort, cwd, session, team, role, inspect, criteria } = prior)
+    if (queue) session = undefined
   }
   if (inspect) {
     const source = get(inspect, root)
@@ -328,6 +343,7 @@ export async function start(
     role,
     inspect,
     revision,
+    queue,
     criteria
   }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
@@ -343,9 +359,16 @@ export async function start(
         .get(parent || inspect, root)?.removed
     )
       throw Error('Worktree was removed. Start a new job.')
+    if (parent && db.prepare(`SELECT id FROM jobs WHERE parent=? AND ${continued}`).get(parent))
+      throw Error('Use the latest turn in this conversation')
+    // A queued follow-up inherits its predecessor's slot and checkout without a gap.
     const running = db
-      .prepare("SELECT id,root,options FROM jobs WHERE status IN ('running','queued','cancelling')")
-      .all()
+      .prepare(
+        `SELECT id,root,options FROM jobs AS turn
+      WHERE status IN ('running','queued','cancelling') AND id IS NOT ?
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND status IN ('running','queued','cancelling'))`
+      )
+      .all(queue ? parent : null)
     if (running.length >= workerLimit)
       throw Error(
         'Worker limit reached. Active jobs: ' + running.map((r) => r.id + ' in ' + r.root).join(', ')
@@ -360,8 +383,6 @@ export async function start(
       })
     )
       throw Error('Wait for other jobs in this checkout before mixing reads and writes')
-    if (parent && db.prepare(`SELECT id FROM jobs WHERE parent=? AND ${continued}`).get(parent))
-      throw Error('Use the latest turn in this conversation')
     const now = Date.now()
     db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',?,?,?,NULL,NULL,?)").run(
       id,
@@ -422,14 +443,39 @@ export async function wait(ids, seconds = 30, signal, root = current) {
 }
 
 export async function supervise(id, task) {
+  const job = lookup(id, current)
+  if (job.queue) {
+    try {
+      while (true) {
+        if (db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status !== 'queued') break
+        const prior = lookup(job.parent, current)
+        if (!active.includes(prior.status)) {
+          if (prior.status === 'cancelled') {
+            cancel(id)
+            break
+          }
+          if (prior.status !== 'completed') throw Error('Previous turn did not complete successfully')
+          if (!prior.session) throw Error('Previous turn returned no native session ID')
+          job.session = prior.session
+          break
+        }
+        await sleep(pollMs)
+      }
+    } catch (error) {
+      update(id, 'failed', { error: error.message })
+      await deliverPending(db, id)
+      return
+    }
+  }
   const claimed = db
-    .prepare("UPDATE jobs SET status='running',owner=? WHERE id=? AND root=? AND status='queued'")
-    .run(process.pid, id, current)
+    .prepare(
+      "UPDATE jobs SET status='running',owner=?,options=json_patch(options,?) WHERE id=? AND root=? AND status='queued'"
+    )
+    .run(process.pid, JSON.stringify({ session: job.session }), id, current)
   if (!claimed.changes) {
     if (get(id).status === 'cancelling') update(id, 'cancelled', {})
     return
   }
-  const job = get(id)
   const controller = new AbortController()
   const cancelRun = () => controller.abort(Error('Cancelled'))
   process.on('SIGTERM', cancelRun)
@@ -541,8 +587,7 @@ export function check(id, root = current) {
   const state = freshness(job.cwd, job.revision)
   const blockers = []
   if (state !== 'current') blockers.push('Implementation revision is ' + state + '.')
-  if (db.prepare('SELECT 1 FROM jobs WHERE root=? AND parent=?').get(root, id))
-    blockers.push('A later turn exists. Check the latest implementation.')
+  if (hasLaterTurn(root, id)) blockers.push('A later turn exists. Check the latest implementation.')
   if (!job.criteria) blockers.push('No acceptance criteria were recorded.')
   const checks = (job.criteria ?? []).map((text, i) => ({
     criterion: i + 1,
@@ -607,8 +652,7 @@ export async function cleanup(id, apply = false, root = current, signal) {
     if (job.mode !== 'worktree' || job.status !== 'completed')
       throw Error('Expected a completed worktree job')
     if (job.removed) throw Error('Worktree already removed')
-    if (db.prepare('SELECT 1 FROM jobs WHERE root=? AND parent=?').get(root, id))
-      throw Error('Use the latest worktree turn')
+    if (hasLaterTurn(root, id)) throw Error('Use the latest worktree turn')
     first = job
     while (first.parent) first = lookup(first.parent, root)
     cwd = join(realpathSync(home), 'worktrees', first.id)

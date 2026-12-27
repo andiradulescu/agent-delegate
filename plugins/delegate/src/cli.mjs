@@ -15,7 +15,7 @@ const help = `Agent Delegate · local coding agents
   delegate result <id>                    Read progress or the final answer
   delegate cleanup <id> [--apply]       Preview or remove an integrated worktree, keeping its branch
   delegate check <id>                   Check implementation evidence and integration blockers
-  delegate send <id> <task>               Continue the latest turn
+  delegate send <id> [--queue] <task>     Continue now or after success in background
   delegate wait <id> [id...]              Wait up to 30 seconds for results
   delegate watch <id> [id...]            Print a single completion event
   delegate cancel <id>                    Request cancellation
@@ -96,6 +96,7 @@ async function main() {
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
+      queue: { type: 'boolean' },
       apply: { type: 'boolean' },
       follow: { type: 'boolean' },
       background: { type: 'boolean' },
@@ -119,7 +120,7 @@ async function main() {
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
     run: [...strings, 'background', 'criterion'],
-    send: ['timeout', 'background']
+    send: ['timeout', 'background', 'queue']
   }
   if (!Object.hasOwn(flags, action)) throw Error('Unknown command. Run delegate --help')
   for (const [key, value] of Object.entries(values)) {
@@ -271,7 +272,7 @@ async function main() {
       if (action === 'run') options.agent = id
       const job = await jobs.start(options, action === 'send' ? id : null)
       output = job
-      if (values.background) break
+      if (values.background || values.queue) break
       const stop = () => jobs.cancel(job.id)
       process.once('SIGINT', stop)
       try {

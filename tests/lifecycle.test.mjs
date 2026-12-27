@@ -146,3 +146,68 @@ test('handoff selects the latest native turn and retains the retry point on laun
   db.prepare("UPDATE jobs SET options=json_set(options,'$.removed',json('true')) WHERE id=?").run(second)
   assert.equal(read()[0].canResume, false)
 })
+
+test('queued follow-ups wait for success, preserve capacity and can be cancelled', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const pending = () =>
+    reserve(home, 'read-only', process.pid, Date.now(), { agent: 'claude', team: 'queue' })
+  const queue = (id) => {
+    const row = cli(home, 'send', id, '--queue', '--json', 'continue')
+    assert.equal(row.status, 0, row.stderr)
+    const job = JSON.parse(row.stdout)
+    assert.equal(job.status, 'queued')
+    assert.equal(job.parent, id)
+    return job.id
+  }
+  const finish = (id) => JSON.parse(cli(home, 'wait', id, '--json', '--timeout', '5').stdout)[0]
+  const first = pending()
+  const second = pending()
+  const follow = queue(first)
+  assert.match(cli(home, 'send', first, '--queue', 'duplicate').stderr, /latest/)
+  assert.match(cli(home, 'send', follow, '--queue', 'nested').stderr, /queued/)
+  const cancelled = queue(second)
+  cli(home, 'cancel', cancelled)
+  assert.equal(finish(cancelled).status, 'cancelled')
+  assert.equal(JSON.parse(cli(home, 'result', second, '--json').stdout).status, 'running')
+  const failed = queue(second)
+  db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(second)
+  assert.match(finish(failed).error, /did not complete/)
+  db.prepare(
+    "UPDATE jobs SET status='completed',options=json_set(options,'$.session','real-id') WHERE id=?"
+  ).run(first)
+  const job = finish(follow)
+  assert.equal(job.session, 'real-id')
+  assert.match(job.error, /ENOENT/)
+  const stopped = pending()
+  const skipped = queue(stopped)
+  db.prepare("UPDATE jobs SET status='cancelled' WHERE id=?").run(stopped)
+  assert.equal(finish(skipped).status, 'cancelled')
+  const missing = pending()
+  const after = queue(missing)
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(missing)
+  assert.match(finish(after).error, /session/)
+})
+
+test('queue reserves the writer checkout without consuming another worker slot', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const project = join(home, 'project')
+  const other = join(home, 'other')
+  mkdirSync(project)
+  mkdirSync(other)
+  const id = reserve(project, 'workspace-write', process.pid, Date.now(), { agent: 'claude', team: 'api' })
+  const result = cli(project, 'send', id, '--queue', '--json', 'private message')
+  assert.equal(result.status, 0, result.stderr)
+  const next = JSON.parse(result.stdout)
+  try {
+    assert.equal(next.mode, 'workspace-write')
+    assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM jobs').all()), /private message/)
+    assert.match(cli(project, 'run', 'agy', 'review').stderr, /other jobs in this checkout/)
+    assert.match(cli(other, 'run', 'agy', 'review').stdout, /ENOENT/)
+  } finally {
+    cli(project, 'cancel', next.id)
+    assert.equal(
+      JSON.parse(cli(project, 'wait', next.id, '--timeout', '5', '--json').stdout)[0].status,
+      'cancelled'
+    )
+  }
+})
