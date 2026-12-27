@@ -11,6 +11,10 @@ Read the project instructions, current diff and requested outcome. Agree on the 
 
 Each task should give the role, objective, files and baseline, allowed actions, constraints, evidence to return and stop conditions. Use separate sessions for independent judgments. Match each agent, model and effort to user preferences. Keep at most two workers active, serialize heavy jobs and give each writer exclusive file ownership.
 
+## Team limits
+
+When a user specifies a worker turn or reported token limit, set maxTurns or maxTokens with team_handoff before spawning. Keep all jobs on that project and team. Each admitted job counts, including queued messages. Token thresholds apply between turns and cannot guarantee a spending cap. When budget.blocked is present, collect admitted results and report remaining work without starting more jobs. Do not switch teams to avoid a limit.
+
 ## Handoffs
 
 After the first job starts, record the goal, constraints and remaining work with team_handoff when another parent will continue. Append decisions and the evidence behind them. Record unresolved worker questions with question and link each answer using to with the question ID. Send any needed instructions separately with send_message.

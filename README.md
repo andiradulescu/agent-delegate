@@ -82,6 +82,21 @@ With MCP, call `team_handoff` with `cwd` and `team`. Add one of `note`, `decisio
 
 The handoff shows active jobs, latest turns and retry points. `canResume` indicates a recorded session eligible for a follow-up. The harness must still recognize that session. Read results by ID, confirm permissions and recheck the checkout before resuming. Use `delegate list --team login` for full history. Wake subscriptions stay with their original parent.
 
+### Team limits
+
+Set either limit before launching workers or tighten it during the task. This example allows six jobs on team `login` and stops further launches once workers report 100,000 tokens.
+
+```sh
+delegate handoff login --max-turns 6 --max-tokens 100000
+delegate handoff login --json
+```
+
+With MCP, pass positive integers as `maxTurns` and `maxTokens` to `team_handoff`. Read `budget` for current totals and `budget.blocked` for the reason further work cannot start. The limits apply to one project directory and team name across parent sessions. They persist locally and can only decrease. Untagged jobs, other teams and the parent’s own usage are outside this budget.
+
+Every admitted job consumes one turn, including reviews, queued follow-ups, failures and cancellations. Rejected requests consume none. One turn can involve several model calls.
+
+Delegate adds the input and output token counts reported in worker progress. Harnesses account for cached and reasoning tokens differently. The total cannot predict charges. A running job can exceed the threshold before it reports usage. Delegate checks again before starting queued work. Missing input or output counts from a finished worker block further launches when a token limit applies.
+
 ### Queued follow-ups
 
 ```sh
