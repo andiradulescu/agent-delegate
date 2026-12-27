@@ -1,12 +1,12 @@
-import {DatabaseSync} from 'node:sqlite'
-import {randomUUID} from 'node:crypto'
-import {mkdirSync,realpathSync,statSync} from 'node:fs'
-import {join} from 'node:path'
-import {homedir} from 'node:os'
-import {spawn,spawnSync,execFile} from 'node:child_process'
-import {promisify} from 'node:util'
-import {setTimeout as sleep} from 'node:timers/promises'
-import {invocation,execute,agents} from './agents.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, realpathSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { spawn, spawnSync, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { invocation, execute, agents } from './agents.mjs'
 
 const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
@@ -16,145 +16,212 @@ const heartbeatMs = 5000
 const staleMs = heartbeatMs * 6
 // Match the two-worker resource limit across all hosts.
 const workerLimit = 2
-const active = ['queued','running','cancelling']
+const active = ['queued', 'running', 'cancelling']
 process.umask(0o077)
-mkdirSync(home,{recursive:true})
-const db = new DatabaseSync(join(home,'jobs.db'),{timeout:5000})
+mkdirSync(home, { recursive: true })
+const db = new DatabaseSync(join(home, 'jobs.db'), { timeout: 5000 })
 db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   id TEXT PRIMARY KEY, root TEXT, options TEXT, status TEXT, created INTEGER,
   owner INTEGER, updated INTEGER, event TEXT, output TEXT, parent TEXT);
   CREATE UNIQUE INDEX IF NOT EXISTS active_turn ON jobs(parent)
     WHERE status IN ('queued','running','cancelling')`)
 
-function update(id,status,output) {
-  db.prepare('UPDATE jobs SET status=?,output=?,updated=? WHERE id=?')
-    .run(status,JSON.stringify(output),Date.now(),id)
+function update(id, status, output) {
+  db.prepare('UPDATE jobs SET status=?,output=?,updated=? WHERE id=?').run(
+    status,
+    JSON.stringify(output),
+    Date.now(),
+    id
+  )
 }
 
 function recover() {
-  for (const row of db.prepare("SELECT id,owner,updated FROM jobs WHERE status IN ('queued','running','cancelling')").all()) {
+  for (const row of db
+    .prepare("SELECT id,owner,updated FROM jobs WHERE status IN ('queued','running','cancelling')")
+    .all()) {
     if (Date.now() - row.updated < staleMs) continue
-    const processInfo = spawnSync('ps',['-p',String(row.owner),'-o','args='],{encoding:'utf8'})
-    if (processInfo.error || processInfo.stdout.includes('worker.mjs '+row.id)) continue
-    db.prepare("UPDATE jobs SET status='failed',output=?,updated=? WHERE id=? AND updated=? AND status IN ('queued','running','cancelling')")
-      .run(JSON.stringify({error:'Supervisor unavailable. Inspect the workspace before retrying.'}),Date.now(),row.id,row.updated)
+    const processInfo = spawnSync('ps', ['-p', String(row.owner), '-o', 'args='], { encoding: 'utf8' })
+    if (processInfo.error || processInfo.stdout.includes('worker.mjs ' + row.id)) continue
+    db.prepare(
+      "UPDATE jobs SET status='failed',output=?,updated=? WHERE id=? AND updated=? AND status IN ('queued','running','cancelling')"
+    ).run(
+      JSON.stringify({ error: 'Supervisor unavailable. Inspect the workspace before retrying.' }),
+      Date.now(),
+      row.id,
+      row.updated
+    )
   }
 }
 
 function unpack(row) {
   const id = row.id
-  const {status,created,updated,event,parent} = row
-  return {id,status,created,updated,event,parent,...JSON.parse(row.options),...JSON.parse(row.output)}
+  const { status, created, updated, event, parent } = row
+  return {
+    id,
+    status,
+    created,
+    updated,
+    event,
+    parent,
+    ...JSON.parse(row.options),
+    ...JSON.parse(row.output)
+  }
 }
 
-export function get(id,root=current) {
+export function get(id, root = current) {
   recover()
-  const row = db.prepare('SELECT * FROM jobs WHERE id=? AND root=?').get(id,root)
+  const row = db.prepare('SELECT * FROM jobs WHERE id=? AND root=?').get(id, root)
   if (!row) throw Error('Unknown job in this project')
   return unpack(row)
 }
 
-export function list(team,root=current) {
+export function list(team, root = current) {
   recover()
-  return db.prepare("SELECT * FROM jobs WHERE root=? AND (? IS NULL OR json_extract(options,'$.team')=?) ORDER BY created DESC")
-    .all(root,team??null,team??null).map(row => {
-      const {result,...summary} = unpack(row)
+  return db
+    .prepare(
+      "SELECT * FROM jobs WHERE root=? AND (? IS NULL OR json_extract(options,'$.team')=?) ORDER BY created DESC"
+    )
+    .all(root, team ?? null, team ?? null)
+    .map((row) => {
+      const { result, ...summary } = unpack(row)
       return summary
     })
 }
 
 export function catalog() {
-  return agents.map(agent => {
-    const probe = spawnSync(agent,['--version'],{encoding:'utf8',timeout:5000})
-    return {agent,available:probe.status === 0,version:probe.stdout?.trim(),error:probe.error?.message}
+  return agents.map((agent) => {
+    const probe = spawnSync(agent, ['--version'], { encoding: 'utf8', timeout: 5000 })
+    return {
+      agent,
+      available: probe.status === 0,
+      version: probe.stdout?.trim(),
+      error: probe.error?.message
+    }
   })
 }
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
-export async function start({agent,task,mode='read-only',model,effort,team,role,inspect,timeout=1800},parent=null,root=current) {
+export async function start(
+  { agent, task, mode = 'read-only', model, effort, team, role, inspect, timeout = 1800 },
+  parent = null,
+  root = current
+) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
-  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff/1000)) throw Error('Invalid timeout in seconds')
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff / 1000))
+    throw Error('Invalid timeout in seconds')
   if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
-  let cwd = root, session
+  let cwd = root,
+    session
   if (parent) {
-    const prior = get(parent,root)
-    if (active.includes(prior.status) || !prior.session) { throw Error('Wait for a terminal job with a native session ID') }
-    ({agent,mode,model,effort,cwd,session,team,role,inspect} = prior)
+    const prior = get(parent, root)
+    if (active.includes(prior.status) || !prior.session) {
+      throw Error('Wait for a terminal job with a native session ID')
+    }
+    ;({ agent, mode, model, effort, cwd, session, team, role, inspect } = prior)
   }
   if (inspect) {
-    const source = get(inspect,root)
+    const source = get(inspect, root)
     if (mode !== 'read-only' || source.mode !== 'worktree' || active.includes(source.status))
       throw Error('Inspection requires read-only mode and a finished worktree job')
     cwd = source.cwd
     team ??= source.team
   }
   const id = randomUUID()
-  const options = {agent,mode,model,effort,session,cwd,timeout,team,role,inspect}
-  if (mode === 'worktree' && !parent) options.cwd = join(home,'worktrees',id)
-  invocation(options,task)
+  const options = { agent, mode, model, effort, session, cwd, timeout, team, role, inspect }
+  if (mode === 'worktree' && !parent) options.cwd = join(home, 'worktrees', id)
+  invocation(options, task)
   db.exec('BEGIN IMMEDIATE')
   try {
     recover()
-    const running = db.prepare("SELECT id,root,options FROM jobs WHERE status IN ('running','queued','cancelling')").all()
-    if (running.length >= workerLimit) throw Error('Worker limit reached. Active jobs: '+running.map(r=>r.id+' in '+r.root).join(', '))
-    if (running.some(r=> {
-      const other = JSON.parse(r.options)
-      return other.cwd === options.cwd && (other.mode !== 'read-only' || mode !== 'read-only')
-    })) throw Error('Wait for other jobs in this checkout before mixing reads and writes')
-    if (parent && db.prepare("SELECT id FROM jobs WHERE parent=? AND (status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)").get(parent))
+    const running = db
+      .prepare("SELECT id,root,options FROM jobs WHERE status IN ('running','queued','cancelling')")
+      .all()
+    if (running.length >= workerLimit)
+      throw Error(
+        'Worker limit reached. Active jobs: ' + running.map((r) => r.id + ' in ' + r.root).join(', ')
+      )
+    if (
+      running.some((r) => {
+        const other = JSON.parse(r.options)
+        return other.cwd === options.cwd && (other.mode !== 'read-only' || mode !== 'read-only')
+      })
+    )
+      throw Error('Wait for other jobs in this checkout before mixing reads and writes')
+    if (
+      parent &&
+      db
+        .prepare(
+          "SELECT id FROM jobs WHERE parent=? AND (status IN ('completed','queued','running','cancelling') OR event IS NOT NULL)"
+        )
+        .get(parent)
+    )
       throw Error('Use the latest turn in this conversation')
     const now = Date.now()
-    db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',?,?,?,NULL,NULL,?)")
-      .run(id,root,JSON.stringify(options),now,process.pid,now,parent)
+    db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',?,?,?,NULL,NULL,?)").run(
+      id,
+      root,
+      JSON.stringify(options),
+      now,
+      process.pid,
+      now,
+      parent
+    )
     db.exec('COMMIT')
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
   }
-  const worker = spawn(process.execPath,[join(import.meta.dirname,'worker.mjs'),id],{
-    cwd:root,detached:true,stdio:['pipe','ignore','ignore']
+  const worker = spawn(process.execPath, [join(import.meta.dirname, 'worker.mjs'), id], {
+    cwd: root,
+    detached: true,
+    stdio: ['pipe', 'ignore', 'ignore']
   })
   try {
-    await new Promise((resolve,reject) => {
-      worker.once('error',reject)
-      worker.stdin.on('error',reject)
-      worker.stdin.end(task,resolve)
+    await new Promise((resolve, reject) => {
+      worker.once('error', reject)
+      worker.stdin.on('error', reject)
+      worker.stdin.end(task, resolve)
     })
-    db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid,id)
+    db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid, id)
     worker.unref()
   } catch (error) {
-    db.prepare("UPDATE jobs SET status='failed',output=? WHERE id=? AND status='queued'").run(JSON.stringify({error:error.message}),id)
+    db.prepare("UPDATE jobs SET status='failed',output=? WHERE id=? AND status='queued'").run(
+      JSON.stringify({ error: error.message }),
+      id
+    )
     throw error
   }
-  return get(id,root)
+  return get(id, root)
 }
 
-export function cancel(id,root=current) {
-  get(id,root)
+export function cancel(id, root = current) {
+  get(id, root)
   db.prepare("UPDATE jobs SET status='cancelling' WHERE id=? AND status IN ('queued','running')").run(id)
-  return get(id,root)
+  return get(id, root)
 }
 
-export async function wait(ids,seconds=30,signal,root=current) {
-  if (!Array.isArray(ids) || !ids.length || !Number.isSafeInteger(seconds) || seconds<0) throw Error('Expected job IDs and nonnegative seconds')
-  const deadline = Date.now()+seconds*1000
+export async function wait(ids, seconds = 30, signal, root = current) {
+  if (!Array.isArray(ids) || !ids.length || !Number.isSafeInteger(seconds) || seconds < 0)
+    throw Error('Expected job IDs and nonnegative seconds')
+  const deadline = Date.now() + seconds * 1000
   while (true) {
-    const jobs = ids.map(id=>get(id,root))
-    if (Date.now()>=deadline || jobs.every(job => !active.includes(job.status))) return jobs
-    await sleep(pollMs,undefined,{signal})
+    const jobs = ids.map((id) => get(id, root))
+    if (Date.now() >= deadline || jobs.every((job) => !active.includes(job.status))) return jobs
+    await sleep(pollMs, undefined, { signal })
   }
 }
 
-export async function supervise(id,task) {
-  const claimed = db.prepare("UPDATE jobs SET status='running',owner=? WHERE id=? AND root=? AND status='queued'")
-    .run(process.pid,id,current)
+export async function supervise(id, task) {
+  const claimed = db
+    .prepare("UPDATE jobs SET status='running',owner=? WHERE id=? AND root=? AND status='queued'")
+    .run(process.pid, id, current)
   if (!claimed.changes) {
-    if (get(id).status === 'cancelling') update(id,'cancelled',{})
+    if (get(id).status === 'cancelling') update(id, 'cancelled', {})
     return
   }
   const job = get(id)
   const controller = new AbortController()
   const cancelRun = () => controller.abort(Error('Cancelled'))
-  process.on('SIGTERM',cancelRun)
+  process.on('SIGTERM', cancelRun)
   const cancelled = () => db.prepare('SELECT status FROM jobs WHERE id=?').get(id).status === 'cancelling'
   let lastBeat = Date.now()
   const watcher = setInterval(() => {
@@ -162,33 +229,39 @@ export async function supervise(id,task) {
       if (cancelled()) cancelRun()
       if (Date.now() - lastBeat >= heartbeatMs) {
         lastBeat = Date.now()
-        db.prepare('UPDATE jobs SET updated=? WHERE id=?').run(lastBeat,id)
+        db.prepare('UPDATE jobs SET updated=? WHERE id=?').run(lastBeat, id)
       }
     } catch (error) {
       controller.abort(error)
     }
-  },pollMs)
-  const deadline = setTimeout(() => controller.abort(Error('Worker deadline exceeded')),job.timeout*1000)
+  }, pollMs)
+  const deadline = setTimeout(() => controller.abort(Error('Worker deadline exceeded')), job.timeout * 1000)
   try {
     if (job.mode === 'worktree' && !job.parent) {
-      await run('git',['worktree','add','-b','delegate/'+id,job.cwd,'HEAD'],{signal:controller.signal})
+      await run('git', ['worktree', 'add', '-b', 'delegate/' + id, job.cwd, 'HEAD'], {
+        signal: controller.signal
+      })
     }
     let previous
-    const progress = (event,session) => {
+    const progress = (event, session) => {
       if (!event || (event === previous && session === job.session)) return
       previous = event
       if (session) job.session = session
-      db.prepare("UPDATE jobs SET event=?,updated=?,options=json_set(options,'$.session',?) WHERE id=?")
-        .run(event,Date.now(),job.session??null,id)
+      db.prepare("UPDATE jobs SET event=?,updated=?,options=json_set(options,'$.session',?) WHERE id=?").run(
+        event,
+        Date.now(),
+        job.session ?? null,
+        id
+      )
     }
-    const answer = await execute(job,task,{signal:controller.signal,progress})
-    if (cancelled()) update(id,'cancelled',{})
-    else update(id,'completed',answer)
+    const answer = await execute(job, task, { signal: controller.signal, progress })
+    if (cancelled()) update(id, 'cancelled', {})
+    else update(id, 'completed', answer)
   } catch (error) {
-    update(id,cancelled() ? 'cancelled' : 'failed',{error:error.message})
+    update(id, cancelled() ? 'cancelled' : 'failed', { error: error.message })
   } finally {
     clearInterval(watcher)
     clearTimeout(deadline)
-    process.off('SIGTERM',cancelRun)
+    process.off('SIGTERM', cancelRun)
   }
 }

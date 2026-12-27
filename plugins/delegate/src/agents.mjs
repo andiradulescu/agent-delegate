@@ -12,26 +12,52 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
   const args = []
   let input = task
   if (agent === 'claude') {
-    args.push('-p', '--verbose', '--output-format', 'stream-json', '--strict-mcp-config',
-      '--disable-slash-commands', '--permission-mode', read ? 'dontAsk' : 'acceptEdits',
-      '--tools', read ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write,Bash')
+    args.push(
+      '-p',
+      '--verbose',
+      '--output-format',
+      'stream-json',
+      '--strict-mcp-config',
+      '--disable-slash-commands',
+      '--permission-mode',
+      read ? 'dontAsk' : 'acceptEdits',
+      '--tools',
+      read ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write,Bash'
+    )
     if (read) args.push('--restricted')
-    else args.push('--settings', JSON.stringify({ sandbox: { enabled: true,
-      allowUnsandboxedCommands: false, failIfUnavailable: true } }))
+    else
+      args.push(
+        '--settings',
+        JSON.stringify({
+          sandbox: { enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true }
+        })
+      )
     if (session) args.push('--resume', session)
   } else if (agent === 'agy') {
     const deny = ['mcp(*)', 'execute_url(*)', 'download_url(*)']
     if (read) deny.push('write_file(*)', 'command(*)')
-    args.push('--no-server', '--sandbox', '--disable-slash-commands',
-      '--input-format', 'stream-json', '--output-format', 'stream-json',
-      '--mode', read ? 'plan' : 'accept-edits',
-      '--settings', JSON.stringify({enableTerminalSandbox:true, permissions:{deny}}))
+    args.push(
+      '--no-server',
+      '--sandbox',
+      '--disable-slash-commands',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--mode',
+      read ? 'plan' : 'accept-edits',
+      '--settings',
+      JSON.stringify({ enableTerminalSandbox: true, permissions: { deny } })
+    )
     if (session) args.push('--conversation', session)
-    input = JSON.stringify({event:'user', message:{content:task}}) + '\n'
+    input = JSON.stringify({ event: 'user', message: { content: task } }) + '\n'
   } else {
     args.push('exec', '--json', '--ignore-user-config', '--sandbox', read ? 'read-only' : 'workspace-write')
   }
-  for (const [flag, value] of [['--model',model],['--effort',effort]]) {
+  for (const [flag, value] of [
+    ['--model', model],
+    ['--effort', effort]
+  ]) {
     if (value !== undefined) {
       if (typeof value !== 'string' || !value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
       args.push(flag, value)
@@ -41,7 +67,7 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
     if (session) args.push('resume', session)
     args.push('-')
   }
-  return {args,input}
+  return { args, input }
 }
 
 export function consume(state, e) {
@@ -50,7 +76,8 @@ export function consume(state, e) {
     if (e.model) state.modelsUsed = [e.model]
   }
   if (e.type === 'thread.started') state.session = e.thread_id
-  if (e.type === 'item.completed' && e.item?.type === 'agent_message' && e.item.phase !== 'commentary') state.result = e.item.text
+  if (e.type === 'item.completed' && e.item?.type === 'agent_message' && e.item.phase !== 'commentary')
+    state.result = e.item.text
   if (e.type === 'turn.failed') state.error = e.error?.message || 'Codex turn failed'
   if (e.type === 'turn.completed') state.done = true
   if (e.event === 'init') {
@@ -85,31 +112,51 @@ function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, {signal, progress} = {}) {
+export async function execute(options, task, { signal, progress } = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
-  const {args,input} = invocation(options, task)
-  const env = {...process.env, DELEGATE_CHILD:'1'}
+  const { args, input } = invocation(options, task)
+  const env = { ...process.env, DELEGATE_CHILD: '1' }
   delete env.CLAUDECODE
   const port = env.DELEGATE_OTLP_PORT
   if (port) {
-    if (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535) throw Error('Invalid DELEGATE_OTLP_PORT')
-    const endpoint = 'http://127.0.0.1:'+port+'/'+options.agent+'/'+options.id
-    if (options.agent === 'claude') Object.assign(env,{
-      CLAUDE_CODE_ENABLE_TELEMETRY:'1', OTEL_LOGS_EXPORTER:'otlp', OTEL_LOG_USER_PROMPTS:'0',
-      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL:'http/json', OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:endpoint+'/v1/logs'
-    })
-    if (options.agent === 'agy') Object.assign(env,{
-      ANTIGRAVITY_OTEL_ENABLED:'true', ANTIGRAVITY_OTEL_LOGS_EXPORTER:'otlp',
-      ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT:endpoint, ANTIGRAVITY_OTEL_EXPORTER_OTLP_INSECURE:'true'
-    })
-    if (options.agent === 'codex') args.splice(1,0,'-c',
-      'otel.exporter={otlp-http={endpoint="'+endpoint+'/v1/logs",protocol="json"}}',
-      '-c','otel.log_sse_deltas=false','-c','otel.tool_result.max_bytes=0','-c','otel.log_user_prompt=false')
+    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
+      throw Error('Invalid DELEGATE_OTLP_PORT')
+    const endpoint = 'http://127.0.0.1:' + port + '/' + options.agent + '/' + options.id
+    if (options.agent === 'claude')
+      Object.assign(env, {
+        CLAUDE_CODE_ENABLE_TELEMETRY: '1',
+        OTEL_LOGS_EXPORTER: 'otlp',
+        OTEL_LOG_USER_PROMPTS: '0',
+        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: 'http/json',
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: endpoint + '/v1/logs'
+      })
+    if (options.agent === 'agy')
+      Object.assign(env, {
+        ANTIGRAVITY_OTEL_ENABLED: 'true',
+        ANTIGRAVITY_OTEL_LOGS_EXPORTER: 'otlp',
+        ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
+        ANTIGRAVITY_OTEL_EXPORTER_OTLP_INSECURE: 'true'
+      })
+    if (options.agent === 'codex')
+      args.splice(
+        1,
+        0,
+        '-c',
+        'otel.exporter={otlp-http={endpoint="' + endpoint + '/v1/logs",protocol="json"}}',
+        '-c',
+        'otel.log_sse_deltas=false',
+        '-c',
+        'otel.tool_result.max_bytes=0',
+        '-c',
+        'otel.log_user_prompt=false'
+      )
   }
-  const child = spawn(options.agent, args, {cwd:options.cwd, env, detached:true})
+  const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
   const state = {}
-  let diagnostic = '', failure, timer
+  let diagnostic = '',
+    failure,
+    timer
   function drain() {
     timer ??= setTimeout(() => {
       if (child.pid) signalGroup(child.pid, 'SIGKILL')
@@ -124,15 +171,19 @@ export async function execute(options, task, {signal, progress} = {}) {
     drain()
   }
   const abort = () => stop(signal.reason)
-  const closed = new Promise((resolve,reject) => {
+  const closed = new Promise((resolve, reject) => {
     child.once('error', reject)
     child.once('exit', drain)
-    child.once('close', (code,sig) => resolve(sig || code))
+    child.once('close', (code, sig) => resolve(sig || code))
   })
-  signal?.addEventListener('abort', abort, {once:true})
-  child.stdin.on('error', error => { diagnostic = error.message })
-  child.stderr.setEncoding('utf8').on('data', data => { diagnostic = (diagnostic + data).slice(-diagnosticLimit) })
-  createInterface({input:child.stdout}).on('line', line => {
+  signal?.addEventListener('abort', abort, { once: true })
+  child.stdin.on('error', (error) => {
+    diagnostic = error.message
+  })
+  child.stderr.setEncoding('utf8').on('data', (data) => {
+    diagnostic = (diagnostic + data).slice(-diagnosticLimit)
+  })
+  createInterface({ input: child.stdout }).on('line', (line) => {
     if (!line.trim() || failure) return
     let event
     try {
@@ -142,8 +193,8 @@ export async function execute(options, task, {signal, progress} = {}) {
       return
     }
     try {
-      consume(state,event)
-      progress?.(event.type || event.event,state.session)
+      consume(state, event)
+      progress?.(event.type || event.event, state.session)
     } catch (error) {
       stop(error)
     }
@@ -157,7 +208,9 @@ export async function execute(options, task, {signal, progress} = {}) {
     const exit = await closed
     if (failure) throw failure
     if (exit || state.error || !state.done || !state.result?.trim() || !state.session) {
-      throw Error(String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')')
+      throw Error(
+        String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')'
+      )
     }
     return state
   } finally {

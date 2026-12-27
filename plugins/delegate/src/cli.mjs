@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import {parseArgs} from 'node:util'
-import {text} from 'node:stream/consumers'
+import { parseArgs } from 'node:util'
+import { text } from 'node:stream/consumers'
 
 const help = `Agent Delegate · local coding agents
 
@@ -29,69 +29,97 @@ the task from stdin. Add --json for structured output.
   delegate run agy "Explain the caching policy in README.md"`
 
 function display(job) {
-  if (job.available !== undefined) return job.agent+'  '+(job.available ? job.version : job.error || 'unavailable')
-  const label = [job.team,job.role].filter(Boolean).join('/')
-  const title = [job.id,job.status,job.agent,job.model,label,job.event].filter(Boolean).join('  ')
-  return [title,job.mode === 'worktree' ? job.cwd : null,job.error || job.result].filter(Boolean).join('\n')
+  if (job.available !== undefined)
+    return job.agent + '  ' + (job.available ? job.version : job.error || 'unavailable')
+  const label = [job.team, job.role].filter(Boolean).join('/')
+  const title = [job.id, job.status, job.agent, job.model, label, job.event].filter(Boolean).join('  ')
+  return [title, job.mode === 'worktree' ? job.cwd : null, job.error || job.result].filter(Boolean).join('\n')
 }
 
 async function main() {
-  const strings = ['model','effort','mode','timeout','team','role','inspect']
-  const {values,positionals:[action,id,...rest]} = parseArgs({
-    options:{...Object.fromEntries(strings.map(k=>[k,{type:'string'}])),
-      background:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean',short:'h'}},allowPositionals:true
+  const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
+  const {
+    values,
+    positionals: [action, id, ...rest]
+  } = parseArgs({
+    options: {
+      ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
+      background: { type: 'boolean' },
+      json: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' }
+    },
+    allowPositionals: true
   })
   if (!action || values.help || action === 'help') return console.log(help)
   const flags = {
-    agents:[],list:['team'],result:[],cancel:[],wait:['timeout'],
-    run:[...strings,'background'],send:['timeout','background']
+    agents: [],
+    list: ['team'],
+    result: [],
+    cancel: [],
+    wait: ['timeout'],
+    run: [...strings, 'background'],
+    send: ['timeout', 'background']
   }
-  if (!Object.hasOwn(flags,action)) throw Error('Unknown command. Run delegate --help')
-  for (const [key,value] of Object.entries(values)) {
-    if (key !== 'json' && !flags[action].includes(key)) throw Error('Unexpected --'+key+' for '+action)
-    if (typeof value === 'string' && !value.trim()) throw Error('Empty --'+key)
+  if (!Object.hasOwn(flags, action)) throw Error('Unknown command. Run delegate --help')
+  for (const [key, value] of Object.entries(values)) {
+    if (key !== 'json' && !flags[action].includes(key)) throw Error('Unexpected --' + key + ' for ' + action)
+    if (typeof value === 'string' && !value.trim()) throw Error('Empty --' + key)
   }
-  if (['agents','list'].includes(action)) {
-    if (id !== undefined) throw Error('Unexpected argument for '+action)
-  } else if (!id?.trim()) throw Error('Expected '+(action==='run'?'agent':'job ID')+' after '+action)
-  if (['result','cancel'].includes(action) && rest.length) throw Error('Expected one job ID')
+  if (['agents', 'list'].includes(action)) {
+    if (id !== undefined) throw Error('Unexpected argument for ' + action)
+  } else if (!id?.trim())
+    throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
+  if (['result', 'cancel'].includes(action) && rest.length) throw Error('Expected one job ID')
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
-  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout<1)) throw Error('Expected positive integer seconds')
+  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
+    throw Error('Expected positive integer seconds')
   const jobs = await import('./jobs.mjs')
   let output
   switch (action) {
-    case 'agents': output = jobs.catalog(); break
-    case 'list': output = jobs.list(values.team); break
-    case 'result': output = jobs.get(id); break
-    case 'cancel': output = jobs.cancel(id); break
-    case 'wait': output = await jobs.wait([id,...rest],timeout); break
+    case 'agents':
+      output = jobs.catalog()
+      break
+    case 'list':
+      output = jobs.list(values.team)
+      break
+    case 'result':
+      output = jobs.get(id)
+      break
+    case 'cancel':
+      output = jobs.cancel(id)
+      break
+    case 'wait':
+      output = await jobs.wait([id, ...rest], timeout)
+      break
     default: {
       const piped = (!rest.length && !process.stdin.isTTY) || (rest.length === 1 && rest[0] === '-')
       const task = piped ? await text(process.stdin) : rest.join(' ')
       if (action === 'send' && !task.trim()) throw Error('A follow-up task is required')
-      const options = {...values,task,timeout}
+      const options = { ...values, task, timeout }
       if (action === 'run') options.agent = id
-      const job = await jobs.start(options,action === 'send' ? id : null)
+      const job = await jobs.start(options, action === 'send' ? id : null)
       output = job
       if (values.background) break
       const stop = () => jobs.cancel(job.id)
-      process.once('SIGINT',stop)
+      process.once('SIGINT', stop)
       try {
         if (!values.json) console.error(display(job))
-        const [result] = await jobs.wait([job.id],job.timeout+10)
+        const [result] = await jobs.wait([job.id], job.timeout + 10)
         output = result
         if (result.status !== 'completed') process.exitCode = 1
-      } finally { process.off('SIGINT',stop) }
+      } finally {
+        process.off('SIGINT', stop)
+      }
     }
   }
-  if (action === 'result' && ['cancelled','failed'].includes(output.status)) process.exitCode = 1
-  if (action === 'wait' && output.some(job => job.status !== 'completed')) process.exitCode = 1
-  if (values.json) console.log(JSON.stringify(output,null,2))
+  if (action === 'result' && ['cancelled', 'failed'].includes(output.status)) process.exitCode = 1
+  if (action === 'wait' && output.some((job) => job.status !== 'completed')) process.exitCode = 1
+  if (values.json) console.log(JSON.stringify(output, null, 2))
   else if (Array.isArray(output)) console.log(output.map(display).join('\n') || 'No jobs in this project.')
   else console.log(display(output))
 }
 
-main().catch(error => {
+main().catch((error) => {
   console.error(error.message)
   process.exitCode = 1
 })
