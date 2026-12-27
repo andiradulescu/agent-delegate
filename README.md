@@ -111,6 +111,8 @@ Use `--model` and `--effort` with values accepted by the worker CLI. Omit them t
 | `workspace-write` | Authorize changes in the current checkout using the worker's native edit permissions. |
 | `worktree` | Create a branch and Git worktree from HEAD. Uncommitted edits are excluded. Review with `--inspect ID` from the original directory. |
 
+A worker's effective access depends on native file tools, shell restrictions and host approval policies. An automatic reviewer can approve a write outside the checkout. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
+
 Worktrees and branches remain for inspection. Integrate changes deliberately and use Git's normal worktree removal command after preserving the work. No automatic merge or cleanup runs.
 
 Workers use Claude print mode, Codex exec or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.

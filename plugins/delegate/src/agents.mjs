@@ -194,7 +194,7 @@ export async function execute(options, task, { signal, progress } = {}) {
     }
     try {
       consume(state, event)
-      progress?.(event.type || event.event, state.session)
+      progress?.(event.type || event.event, state.session, event)
     } catch (error) {
       stop(error)
     }
