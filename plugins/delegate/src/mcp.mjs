@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
-import { start, wait, get, list, cancel, logs, watch, receive, reconcile, listen } from './jobs.mjs'
+import { start, wait, get, check, list, cancel, logs, watch, receive, reconcile, listen } from './jobs.mjs'
 import { prepare, publish } from './monitor.mjs'
 import { catalog } from './doctor.mjs'
 import { agents } from './agents.mjs'
@@ -84,6 +84,13 @@ tool(
   'Arm one wake-up for explicit jobs. Codex queues a turn automatically. For other hosts launch the returned command in Monitor or a native background task. Use never to disarm.',
   { cwd, ids: { type: 'array', items: string, minItems: 1 }, policy: { ...string, enum: policies } },
   ['cwd', 'ids', 'policy']
+)
+
+tool(
+  'check_agent',
+  'Check a completed implementation ID for prior failures, current evidence and worktree blockers. Read free-form reviews separately. Never authorizes a merge.',
+  { cwd, id: string },
+  ['cwd', 'id']
 )
 
 const connection = randomUUID()
@@ -178,6 +185,9 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       break
     case 'send_message':
       result = await start(a, a.id, root)
+      break
+    case 'check_agent':
+      result = check(a.id, root)
       break
     case 'get_agent':
       if (a.after !== undefined) {

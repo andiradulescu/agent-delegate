@@ -80,7 +80,16 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
   assert.equal(rows[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(
     rows[1].result.tools.map((t) => t.name),
-    ['list_agents', 'spawn_agent', 'get_agent', 'wait_agent', 'send_message', 'cancel_agent', 'watch_agent']
+    [
+      'list_agents',
+      'spawn_agent',
+      'get_agent',
+      'wait_agent',
+      'send_message',
+      'cancel_agent',
+      'watch_agent',
+      'check_agent'
+    ]
   )
   for (const i of [2, 3, 4]) assert.equal(rows[i].result.isError, true)
   assert.equal(rows[5].result.content[0].text, '[]')

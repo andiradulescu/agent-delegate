@@ -142,3 +142,80 @@ test('retrieving an inspection rechecks the actual checkout and rejects a stale 
   unlinkSync(join(cwd, 'untracked'))
   check('current')
 })
+
+test('delivery checks track failed criteria across turns and guard worktree integration', (t) => {
+  const { cwd, git, write } = repository(t)
+  const home = mkdtempSync(join(tmpdir(), 'delegate-check-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const root = realpathSync(cwd)
+  const tree = join(home, 'tree')
+  git('worktree', 'add', '-q', '--detach', tree)
+  const run = (app, args, input) =>
+    spawnSync(process.execPath, [resolve('plugins/delegate/src/' + app + '.mjs'), ...args], {
+      cwd,
+      env: { HOME: home, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8',
+      input
+    })
+  assert.equal(run('cli', ['list']).status, 0)
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  t.after(() => db.close())
+  const insert = db.prepare("INSERT INTO jobs VALUES (?,?,?,'completed',1,1,1,NULL,?,?)")
+  const criteria = ['returns blue']
+  const first = snapshot(tree).revision
+  const developer = (id, parent, revision) =>
+    insert.run(
+      id,
+      root,
+      JSON.stringify({ cwd: tree, mode: 'worktree', criteria }),
+      JSON.stringify({ baseline: first, revision }),
+      parent
+    )
+  const verify = (id, inspect, revision, status) =>
+    insert.run(
+      id,
+      root,
+      JSON.stringify({ cwd: tree, mode: 'read-only', inspect, role: 'verifier', criteria, revision }),
+      JSON.stringify({ result: JSON.stringify([{ criterion: 1, status, evidence: id }]) }),
+      null
+    )
+  const check = (id, exit = 1) => {
+    const row = run('cli', ['check', id, '--json'])
+    assert.equal(row.status, exit, row.stderr)
+    assert.ok(row.stdout, row.stderr)
+    return JSON.parse(row.stdout)
+  }
+  developer('one', null, first)
+  assert.equal(check('one').checks[0].status, 'unverified')
+  verify('red', 'one', first, 'fail')
+  assert.equal(check('one').checks[0].status, 'fail')
+  writeFileSync(join(tree, 'tracked'), 'blue')
+  assert.equal(check('one').freshness, 'stale')
+  git('-C', tree, 'commit', '-qam', 'Fix')
+  const second = snapshot(tree).revision
+  developer('two', 'one', second)
+  assert.match(check('one').blockers.join(' '), /later turn/)
+  assert.deepEqual(check('two').checks[0].priorFailures, ['red'])
+  verify('cancelled', 'two', second, 'pass')
+  db.prepare("UPDATE jobs SET status='cancelled',output='{}' WHERE id='cancelled'").run()
+  assert.equal(check('two').checks[0].status, 'unverified')
+  verify('blue', 'two', second, 'pass')
+  const good = check('two', 0)
+  assert.equal(good.checks[0].status, 'pass')
+  assert.deepEqual(good.checks[0].priorFailures, ['red'])
+  const input =
+    JSON.stringify({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name: 'check_agent', arguments: { cwd: root, id: 'two' } }
+    }) + '\n'
+  const response = JSON.parse(run('mcp', [], input).stdout)
+  assert.deepEqual(JSON.parse(response.result.content[0].text), good)
+  write('other', 'dirty')
+  assert.match(check('two').blockers.join(' '), /uncommitted/)
+  git('commit', '-qam', 'Move base')
+  assert.match(check('two').blockers.join(' '), /HEAD/)
+  verify('conflict', 'two', second, 'fail')
+  assert.equal(check('two').checks[0].status, 'fail')
+})

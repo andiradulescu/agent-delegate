@@ -11,6 +11,7 @@ const help = `Agent Delegate · local coding agents
   delegate status <id>                    Show current status and latest activity
   delegate logs <id> [--follow]           Show activity without task or result text
   delegate result <id>                    Read progress or the final answer
+  delegate check <id>                   Check implementation evidence and integration blockers
   delegate send <id> <task>               Continue the latest turn
   delegate wait <id> [id...]              Wait up to 30 seconds for results
   delegate watch <id> [id...]            Print a single completion event
@@ -105,6 +106,7 @@ async function main() {
     list: ['team'],
     status: [],
     logs: ['follow'],
+    check: [],
     result: [],
     cancel: [],
     wait: ['timeout'],
@@ -139,7 +141,7 @@ async function main() {
     if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
     throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
-  if (['result', 'cancel', 'logs', 'status'].includes(action) && rest.length)
+  if (['result', 'check', 'cancel', 'logs', 'status'].includes(action) && rest.length)
     throw Error('Expected one job ID')
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
@@ -173,6 +175,21 @@ async function main() {
       for await (const entry of jobs.follow(id, values.follow))
         console.log(values.json ? JSON.stringify(entry) : formatEvent(entry))
       return
+    case 'check':
+      output = jobs.check(id)
+      if (output.blockers.length) process.exitCode = 1
+      if (!values.json) {
+        console.log(output.cwd + '  ' + output.freshness)
+        for (const item of output.checks) {
+          console.log(item.criterion + '. ' + item.status + '  ' + item.text)
+          if (item.priorFailures.length) console.log('   Prior failures  ' + item.priorFailures.join(', '))
+          for (const r of item.reports) console.log('   ' + r.id + '  ' + r.status + '  ' + r.evidence)
+        }
+        for (const r of output.reviews) console.log(r.id + '  ' + (r.role || 'inspection') + '  ' + r.status)
+        for (const reason of output.blockers) console.log('Blocked  ' + reason)
+        return
+      }
+      break
     case 'result':
       output = jobs.get(id)
       break

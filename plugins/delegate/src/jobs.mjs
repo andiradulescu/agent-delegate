@@ -1,5 +1,5 @@
 import { assessment } from './criteria.mjs'
-import { baseline, delivery, freshness, requireCurrent } from './revision.mjs'
+import { baseline, delivery, freshness, integrationBlockers, requireCurrent } from './revision.mjs'
 import { setupProgress, latest, page } from './progress.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -421,4 +421,68 @@ export async function reconcile(thread) {
   recover()
   await deliverPending(db, null, thread)
   return Boolean(db.prepare("SELECT 1 FROM watches WHERE thread=? AND state='waiting' LIMIT 1").get(thread))
+}
+
+// Evaluate only the requested turn. Earlier failures explain what needed rechecking.
+export function check(id, root = current) {
+  const job = lookup(id, root)
+  if (job.status !== 'completed' || !['workspace-write', 'worktree'].includes(job.mode))
+    throw Error('Expected a completed implementation job')
+  const state = freshness(job.cwd, job.revision)
+  const blockers = []
+  if (state !== 'current') blockers.push('Implementation revision is ' + state + '.')
+  if (db.prepare('SELECT 1 FROM jobs WHERE root=? AND parent=?').get(root, id))
+    blockers.push('A later turn exists. Check the latest implementation.')
+  if (!job.criteria) blockers.push('No acceptance criteria were recorded.')
+  const checks = (job.criteria ?? []).map((text, i) => ({
+    criterion: i + 1,
+    text,
+    priorFailures: [],
+    reports: []
+  }))
+  const reviews = []
+  const inspections = db.prepare(
+    "SELECT * FROM jobs WHERE root=? AND json_extract(options,'$.inspect')=? ORDER BY rowid"
+  )
+  let turn = job
+  while (true) {
+    for (const row of inspections.all(root, turn.id)) {
+      const review = unpack(row)
+      if (turn === job) {
+        reviews.push({ id: review.id, role: review.role, status: review.status })
+      }
+      if (review.status !== 'completed' || review.role !== 'verifier' || !checks.length) continue
+      if (!turn.revision || review.revision?.fingerprint !== turn.revision.fingerprint) continue
+      for (const report of assessment(job.criteria, review.result)) {
+        const item = checks[report.criterion - 1]
+        if (turn !== job) {
+          if (report.status === 'fail') item.priorFailures.push(review.id)
+        } else if (state === 'current') {
+          item.reports.push({ id: review.id, status: report.status, evidence: report.evidence })
+        }
+      }
+    }
+    if (!turn.parent) break
+    turn = lookup(turn.parent, root)
+  }
+  for (const review of reviews) {
+    if (review.status === 'completed') continue
+    if (
+      active.includes(review.status) ||
+      !reviews.some((r) => r.role === review.role && r.status === 'completed')
+    )
+      blockers.push('Incomplete inspection ' + review.id)
+  }
+  for (const item of checks) {
+    const statuses = item.reports.map((report) => report.status)
+    item.status = statuses.includes('fail')
+      ? 'fail'
+      : !statuses.length || statuses.includes('unverified')
+        ? 'unverified'
+        : 'pass'
+    if (item.status !== 'pass') blockers.push('Criterion ' + item.criterion + ' is ' + item.status + '.')
+  }
+  if (job.mode === 'worktree' && state === 'current')
+    blockers.push(...integrationBlockers(root, job.cwd, turn.baseline?.head, job.revision))
+  return { id, cwd: job.cwd, freshness: state, checks, reviews, blockers }
 }

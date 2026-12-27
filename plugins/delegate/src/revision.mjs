@@ -117,3 +117,29 @@ export function delivery(cwd, before) {
     }
   }
 }
+
+export function integrationBlockers(root, cwd, base, revision) {
+  const blockers = []
+  const source = baseline(cwd)
+  const target = baseline(root)
+  if (!base || !source.revision || !target.revision)
+    return ['Cannot verify the worktree and original checkout against the starting commit.']
+  if (source.revision.fingerprint !== revision?.fingerprint)
+    blockers.push('The worktree changed during inspection.')
+  if (source.files.size) blockers.push('The worktree has uncommitted changes.')
+  if (target.files.size) blockers.push('The original checkout has uncommitted changes.')
+  if (target.revision.head !== base) blockers.push('Original HEAD differs from the starting commit.')
+  if (source.revision.head === base) blockers.push('The worktree has no new commits.')
+  else {
+    try {
+      git(cwd, 'merge-base', '--is-ancestor', base, source.revision.head)
+    } catch (error) {
+      blockers.push(
+        error.status === 1
+          ? 'The worktree diverged from the starting commit.'
+          : 'Cannot verify worktree ancestry.'
+      )
+    }
+  }
+  return blockers
+}
