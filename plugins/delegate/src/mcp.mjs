@@ -38,6 +38,13 @@ tool(
     effort: string,
     team: string,
     role: string,
+    criteria: {
+      type: 'array',
+      items: string,
+      minItems: 1,
+      description:
+        'Acceptance criteria. Inspections inherit them. Use role verifier for per-criterion evidence.'
+    },
     inspect: {
       ...string,
       description: 'Read-only inspection of a completed implementation by ID. Check freshness on retrieval.'
@@ -48,7 +55,7 @@ tool(
 )
 tool(
   'get_agent',
-  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team. Pass id and after (start at 0) to get status and a page of activity without answer text. Resume after the last seq. Pass event alone with cwd to acknowledge and retrieve a wake group once.',
+  'Read job progress and final answer, or list project jobs if id is omitted. Filter the list by team. Pass id and after (start at 0) to get status and a page of activity without answer text. Resume after the last seq. Pass event alone with cwd to acknowledge and retrieve a wake group once. Only use current inspections. Verifier assessment rows reference criteria starting at 1.',
   {
     cwd,
     id: string,
@@ -60,7 +67,7 @@ tool(
 )
 tool(
   'wait_agent',
-  'Wait up to timeout seconds for jobs. Defaults to 30 seconds.',
+  'Wait up to timeout seconds for jobs. Defaults to 30 seconds. Check inspection freshness and each assessment status before accepting work.',
   { cwd, ids: { type: 'array', items: string, minItems: 1 }, timeout: seconds },
   ['cwd', 'ids']
 )

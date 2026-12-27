@@ -115,3 +115,39 @@ test('AGY soft denials fail even when the CLI reports success and returns text',
     )
   }
 })
+
+test('workers receive numbered acceptance criteria and verifiers receive the evidence format', () => {
+  for (const agent of agents) {
+    const criteria = ['Preserve input', 'Handle empty files']
+    const { input } = invocation({ agent, criteria, inspect: 'job', role: 'verifier' }, 'Check files')
+    const text = agent === 'agy' ? JSON.parse(input).message.content : input
+    assert.match(text, /1\. Preserve input\n2\. Handle empty files/)
+    assert.match(text, /unverified/)
+    for (const invalid of [[], [' '], [1], 'text', ['a', ' a ']])
+      assert.throws(() => invocation({ agent, criteria: invalid }, 'review'), /criteria/)
+  }
+})
+
+test('ambiguous verifier reports cannot establish a pass', async () => {
+  const { assessment } = await import('../plugins/delegate/src/criteria.mjs')
+  const criteria = ['one', 'two']
+  const first = { criterion: 1, status: 'pass', evidence: 'one observed' }
+  const second = { criterion: 2, status: 'fail', evidence: 'two missing' }
+  assert.deepEqual(assessment(criteria, JSON.stringify([first, second])), [first, second])
+  const fenced = '```json\n' + JSON.stringify([first, second]) + '\n```'
+  assert.deepEqual(assessment(criteria, fenced), [first, second])
+  for (const result of [
+    fenced + ' extra',
+    'all good',
+    JSON.stringify([first]),
+    JSON.stringify([first, first]),
+    JSON.stringify([second, first]),
+    JSON.stringify([first, { ...second, evidence: '' }]),
+    JSON.stringify([first, { ...second, status: 'ok' }])
+  ]) {
+    assert.deepEqual(
+      assessment(criteria, result).map((row) => row.status),
+      ['unverified', 'unverified']
+    )
+  }
+})

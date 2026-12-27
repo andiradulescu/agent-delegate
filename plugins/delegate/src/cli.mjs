@@ -20,6 +20,7 @@ Run options
   --model ID       Native model or alias (omit for the worker default)
   --effort LEVEL   Passed to the harness unchanged
   --mode MODE      read-only (default), workspace-write or worktree
+  --criterion TEXT Acceptance criterion, repeat for each check
   --inspect ID     Review a completed implementation by job ID
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
@@ -44,7 +45,16 @@ function display(job) {
     job.revisionError,
     job.revision && 'Revision ' + job.revision.fingerprint,
     job.changedPaths?.length && 'Changed paths ' + JSON.stringify(job.changedPaths),
-    job.error || job.result
+    job.assessment
+      ? job.assessment
+          .map(
+            ({ criterion, status, evidence }) =>
+              criterion + '. ' + status + '  ' + job.criteria[criterion - 1] + '\n   ' + evidence
+          )
+          .join('\n')
+      : job.freshness && job.freshness !== 'current'
+        ? 'Review no longer applies. Use --json for the historical result.'
+        : job.error || job.result
   ]
     .filter(Boolean)
     .join('\n')
@@ -63,7 +73,11 @@ function formatEvent(entry) {
 }
 
 function unsuccessful(job) {
-  return ['failed', 'cancelled'].includes(job.status) || (job.freshness && job.freshness !== 'current')
+  return (
+    ['failed', 'cancelled'].includes(job.status) ||
+    (job.freshness && job.freshness !== 'current') ||
+    job.assessment?.some((row) => row.status !== 'pass')
+  )
 }
 
 async function main() {
@@ -75,6 +89,7 @@ async function main() {
     options: {
       policy: { type: 'string' },
       subscription: { type: 'string' },
+      criterion: { type: 'string', multiple: true },
       ...Object.fromEntries(strings.map((k) => [k, { type: 'string' }])),
       follow: { type: 'boolean' },
       background: { type: 'boolean' },
@@ -94,7 +109,7 @@ async function main() {
     cancel: [],
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
-    run: [...strings, 'background'],
+    run: [...strings, 'background', 'criterion'],
     send: ['timeout', 'background']
   }
   if (!Object.hasOwn(flags, action)) throw Error('Unknown command. Run delegate --help')
@@ -179,7 +194,7 @@ async function main() {
       const piped = (!rest.length && !process.stdin.isTTY) || (rest.length === 1 && rest[0] === '-')
       const task = piped ? await text(process.stdin) : rest.join(' ')
       if (action === 'send' && !task.trim()) throw Error('A follow-up task is required')
-      const options = { ...values, task, timeout }
+      const options = { ...values, task, timeout, criteria: values.criterion }
       if (action === 'run') options.agent = id
       const job = await jobs.start(options, action === 'send' ? id : null)
       output = job

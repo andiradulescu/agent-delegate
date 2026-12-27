@@ -1,3 +1,4 @@
+import { assessment } from './criteria.mjs'
 import { baseline, delivery, freshness, requireCurrent } from './revision.mjs'
 import { setupProgress, latest, page } from './progress.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -83,7 +84,11 @@ function unpack(row) {
 }
 
 function checked(job) {
-  if (job.inspect && job.status === 'completed') job.freshness = freshness(job.cwd, job.revision)
+  if (job.inspect && job.status === 'completed') {
+    job.freshness = freshness(job.cwd, job.revision)
+    if (job.freshness === 'current' && job.role === 'verifier' && job.criteria)
+      job.assessment = assessment(job.criteria, job.result)
+  }
   return job
 }
 
@@ -167,7 +172,7 @@ function contains(parent, child) {
 
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
-  { agent, task, mode = 'read-only', model, effort, team, role, inspect, timeout = 1800 },
+  { agent, task, mode = 'read-only', model, effort, team, role, inspect, criteria, timeout = 1800 },
   parent = null,
   root = current
 ) {
@@ -183,7 +188,7 @@ export async function start(
     if (active.includes(prior.status) || !prior.session) {
       throw Error('Wait for a terminal job with a native session ID')
     }
-    ;({ agent, mode, model, effort, cwd, session, team, role, inspect } = prior)
+    ;({ agent, mode, model, effort, cwd, session, team, role, inspect, criteria } = prior)
   }
   if (inspect) {
     const source = get(inspect, root)
@@ -194,12 +199,28 @@ export async function start(
     )
       throw Error('Inspection requires read-only mode and a completed implementation job')
     if (!source.revision) throw Error('No recorded implementation revision. Inspect the checkout manually.')
+    if (!parent && criteria !== undefined)
+      throw Error('Inspections inherit acceptance criteria from the implementation')
+    criteria = source.criteria
     revision = source.revision
     cwd = source.cwd
     team ??= source.team
   }
   const id = randomUUID()
-  const options = { agent, mode, model, effort, session, cwd, timeout, team, role, inspect, revision }
+  const options = {
+    agent,
+    mode,
+    model,
+    effort,
+    session,
+    cwd,
+    timeout,
+    team,
+    role,
+    inspect,
+    revision,
+    criteria
+  }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
   invocation(options, task)
   db.exec('BEGIN IMMEDIATE')

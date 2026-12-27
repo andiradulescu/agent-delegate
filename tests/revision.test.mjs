@@ -104,19 +104,36 @@ test('retrieving an inspection rechecks the actual checkout and rejects a stale 
     JSON.stringify({ cwd: root, mode: 'workspace-write' }),
     JSON.stringify({ revision })
   )
-  insert.run(
-    'review',
-    root,
-    JSON.stringify({ cwd: root, mode: 'read-only', inspect: 'developer', revision }),
-    JSON.stringify({ result: 'Checked' })
-  )
+  for (const status of ['pass', 'fail', 'unverified']) {
+    insert.run(
+      status,
+      root,
+      JSON.stringify({
+        cwd: root,
+        mode: 'read-only',
+        inspect: 'developer',
+        revision,
+        role: 'verifier',
+        criteria: ['Check file']
+      }),
+      JSON.stringify({ result: JSON.stringify([{ criterion: 1, status, evidence: 'Observed file' }]) })
+    )
+  }
   db.close()
   const check = (state) => {
-    const row = cli('result', 'review')
-    assert.equal(JSON.parse(row.stdout).freshness, state)
+    const row = cli('result', 'pass')
+    const result = JSON.parse(row.stdout)
+    assert.equal(result.freshness, state)
+    if (state === 'current') assert.equal(result.assessment[0].status, 'pass')
+    else assert.equal(result.assessment, undefined)
     assert.equal(row.status, state === 'current' ? 0 : 1)
   }
   check('current')
+  for (const status of ['fail', 'unverified']) {
+    const row = cli('result', status)
+    assert.equal(row.status, 1)
+    assert.equal(JSON.parse(row.stdout).assessment[0].status, status)
+  }
   write('untracked', 'changed')
   check('stale')
   const launch = cli('run', 'claude', '--inspect', 'developer', 'check')

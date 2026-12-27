@@ -1,17 +1,19 @@
+import { taskWithCriteria } from './criteria.mjs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 
 export const agents = ['claude', 'agy', 'codex']
 
-export function invocation({ agent, mode = 'read-only', model, effort, session }, task) {
+export function invocation(options, task) {
+  const { agent, mode = 'read-only', model, effort, session } = options
   if (!agents.includes(agent)) throw Error('Expected claude, agy or codex')
   if (!['read-only', 'workspace-write', 'worktree'].includes(mode)) throw Error('Invalid mode')
   if (!task?.trim()) throw Error('A task is required')
   if (session !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(session)) throw Error('Invalid session')
   const read = mode === 'read-only'
   const args = []
-  let input = task
+  let input = taskWithCriteria(task, options)
   if (agent === 'claude') {
     args.push(
       '-p',
@@ -52,7 +54,7 @@ export function invocation({ agent, mode = 'read-only', model, effort, session }
     else args.push('--mode', 'accept-edits')
     args.push('--settings', JSON.stringify(settings))
     if (session) args.push('--conversation', session)
-    input = JSON.stringify({ event: 'user', message: { content: task } }) + '\n'
+    input = JSON.stringify({ event: 'user', message: { content: input } }) + '\n'
   } else {
     args.push(
       'exec',

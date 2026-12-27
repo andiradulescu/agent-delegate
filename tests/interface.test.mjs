@@ -223,3 +223,27 @@ test('doctor reports missing CLIs without claiming that authentication failed', 
     assert.match(row.error, /ENOENT/)
   }
 })
+
+test('CLI and MCP persist ordered criteria and reject duplicates before launch', (t) => {
+  const run = fixture(t)
+  const args = ['run', 'agy', '--json', '--criterion', 'one', '--criterion']
+  const bad = run('cli', [...args, 'one', 'inspect'])
+  assert.match(bad.stderr, /criteria/)
+  const cli = JSON.parse(run('cli', [...args, 'two', 'inspect']).stdout)
+  assert.deepEqual(cli.criteria, ['one', 'two'])
+  const request = (criteria) =>
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'spawn_agent', arguments: { agent: 'claude', task: 'inspect', cwd: cli.cwd, criteria } }
+    }) + '\n'
+  const invalid = JSON.parse(run('mcp', [], request([' '])).stdout)
+  assert.equal(invalid.result.isError, true)
+  const valid = JSON.parse(run('mcp', [], request(['three', 'four'])).stdout)
+  const job = JSON.parse(valid.result.content[0].text)
+  assert.deepEqual(job.criteria, ['three', 'four'])
+  const terminal = JSON.parse(run('cli', ['wait', job.id, '--json']).stdout)
+  assert.equal(terminal[0].status, 'failed')
+  assert.match(terminal[0].error, /ENOENT/)
+})
