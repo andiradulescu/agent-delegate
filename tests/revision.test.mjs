@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
+  existsSync,
   realpathSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +13,8 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
+import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { snapshot, changes, freshness } from '../plugins/delegate/src/revision.mjs'
@@ -220,7 +223,7 @@ test('delivery checks track failed criteria across turns and guard worktree inte
   assert.equal(check('two').checks[0].status, 'fail')
 })
 
-test('cleanup preserves unmerged commits, local files, active jobs and the retained branch', (t) => {
+test('cleanup preserves unmerged commits, local files, active jobs and the retained branch', async (t) => {
   const { cwd, git } = repository(t)
   const root = realpathSync(cwd)
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-cleanup-')))
@@ -324,6 +327,36 @@ test('cleanup preserves unmerged commits, local files, active jobs and the retai
   )
   refuses(/active writer/)
   db.exec("UPDATE jobs SET status='completed' WHERE id='writer'")
+  // Pause a real Git status call while another process needs to record job progress.
+  const monitor = join(home, 'monitor')
+  writeFileSync(
+    monitor,
+    '#!/bin/sh\ntouch "$HOME/ready"\nwhile test ! -f "$HOME/release" && kill -0 "$WATCHER_PID"; do sleep 0.05; done\nprintf "token\\0/\\0"\n',
+    { mode: 0o700 }
+  )
+  git('config', 'core.fsmonitor', monitor)
+  const child = spawn(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), 'cleanup', 'last'], {
+    cwd,
+    env: { HOME: home, PATH: '/usr/bin:/bin', WATCHER_PID: String(process.pid) }
+  })
+  const finished = once(child, 'close')
+  let errors = ''
+  child.stderr.on('data', (chunk) => (errors += chunk))
+  try {
+    while (!existsSync(join(home, 'ready')) && child.exitCode === null) await sleep(10)
+    assert.ok(existsSync(join(home, 'ready')), errors)
+    db.exec('BEGIN IMMEDIATE; ROLLBACK')
+    assert.match(cli('send', 'last', 'edit').stderr, /cleanup/)
+    assert.match(cli('cleanup', 'last', '--apply').stderr, /cleanup/)
+    assert.match(cli('run', 'codex', '--mode', 'workspace-write', 'edit').stderr, /cleanup/)
+  } finally {
+    writeFileSync(join(home, 'release'), '')
+    const [exit] = await finished
+    git('config', '--unset', 'core.fsmonitor')
+    assert.equal(exit, 0, errors)
+  }
+  // A dead owner must not leave the checkout reserved.
+  db.prepare('INSERT INTO cleanups VALUES (?,?,?)').run(tree, root, child.pid)
   const applied = cli('cleanup', 'last', '--apply', '--json')
   assert.equal(applied.status, 0, applied.stderr)
   assert.equal(JSON.parse(applied.stdout).removed, true)

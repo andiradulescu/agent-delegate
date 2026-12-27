@@ -34,6 +34,7 @@ const db = new DatabaseSync(join(home, 'jobs.db'), { timeout: 5000 })
 db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   id TEXT PRIMARY KEY, root TEXT, options TEXT, status TEXT, created INTEGER,
   owner INTEGER, updated INTEGER, event TEXT, output TEXT, parent TEXT);
+  CREATE TABLE IF NOT EXISTS cleanups(cwd TEXT PRIMARY KEY, target TEXT, owner INTEGER);
   CREATE UNIQUE INDEX IF NOT EXISTS active_turn ON jobs(parent)
     WHERE status IN ('queued','running','cancelling')`)
 
@@ -177,6 +178,22 @@ function contains(parent, child) {
   return path !== '..' && !path.startsWith('..' + sep)
 }
 
+// Reserve both sides of integration without blocking unrelated progress writes during Git operations.
+function checkCleanup({ cwd, mode }) {
+  for (const row of db.prepare('SELECT * FROM cleanups').all()) {
+    if (!processPresent(row.owner)) {
+      db.prepare('DELETE FROM cleanups WHERE cwd=?').run(row.cwd)
+      continue
+    }
+    if (
+      contains(row.cwd, cwd) ||
+      contains(cwd, row.cwd) ||
+      (mode !== 'read-only' && checkout({ cwd, mode }) === row.target)
+    )
+      throw Error('Wait for worktree cleanup to finish')
+  }
+}
+
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
   { agent, task, mode = 'read-only', model, effort, team, role, inspect, criteria, timeout = 1800 },
@@ -233,6 +250,7 @@ export async function start(
   db.exec('BEGIN IMMEDIATE')
   try {
     recover()
+    checkCleanup(options)
     if (
       (parent || inspect) &&
       db
@@ -504,17 +522,19 @@ export function check(id, root = current) {
 // Serialize removal with admission so no inspection or follow-up can claim the checkout.
 export function cleanup(id, apply = false, root = current) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  let job, first, cwd
   db.exec('BEGIN IMMEDIATE')
   try {
-    const job = lookup(id, root)
+    job = lookup(id, root)
     if (job.mode !== 'worktree' || job.status !== 'completed')
       throw Error('Expected a completed worktree job')
     if (job.removed) throw Error('Worktree already removed')
     if (db.prepare('SELECT 1 FROM jobs WHERE root=? AND parent=?').get(root, id))
       throw Error('Use the latest worktree turn')
-    let first = job
+    first = job
     while (first.parent) first = lookup(first.parent, root)
-    const cwd = join(realpathSync(home), 'worktrees', first.id)
+    cwd = join(realpathSync(home), 'worktrees', first.id)
+    checkCleanup(job)
     if (job.cwd !== cwd || first.cwd !== cwd || realpathSync(cwd) !== cwd)
       throw Error('Expected the original Delegate worktree path')
     const running = db
@@ -526,15 +546,20 @@ export function cleanup(id, apply = false, root = current) {
       if (other.mode !== 'read-only' && checkout(other) === checkout({ cwd: root }))
         throw Error('Original checkout has an active writer')
     }
+    db.prepare('INSERT INTO cleanups VALUES (?,?,?)').run(cwd, checkout({ cwd: root }), process.pid)
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+  try {
     const result = cleanupWorktree(root, cwd, 'delegate/' + first.id, job.revision, apply)
     if (apply)
       db.prepare(
         "UPDATE jobs SET options=json_set(options,'$.removed',json('true')) WHERE root=? AND json_extract(options,'$.cwd')=?"
       ).run(root, cwd)
-    db.exec('COMMIT')
     return result
-  } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
+  } finally {
+    db.prepare('DELETE FROM cleanups WHERE cwd=? AND owner=?').run(cwd, process.pid)
   }
 }
