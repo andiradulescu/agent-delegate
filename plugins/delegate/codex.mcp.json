@@ -1,8 +1,11 @@
 {
   "mcpServers": {
     "delegate": {
-      "command": "./src/mcp.mjs",
-      "args": []
+      "command": "node",
+      "args": [
+        "src/mcp.mjs"
+      ],
+      "cwd": "."
     }
   }
 }
