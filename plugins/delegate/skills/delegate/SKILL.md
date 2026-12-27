@@ -6,6 +6,8 @@ description: Delegate to another local coding agent (Claude Code, Codex or Antig
 When the user authorizes delegation, use the delegate MCP tools. Never delegate from a delegated task.
 Use list_agents to check availability. Use spawn_agent with the absolute project cwd, agent (claude, codex or agy) and a bounded task. Use native model IDs only when requested. Default to read-only. Require explicit permission for workspace-write or worktree. Worktrees start at HEAD and exclude uncommitted changes. Never give workers overlapping writes.
 For background work that should wake this parent, follow [Parent wake-up](wake.md). This applies to implementation, verification and review.
+For live corrections, opt into steerable only on fresh read-only Codex jobs with the dedicated login configured. Wait for steering-ready in get_agent activity. Call steer_agent with the original cwd, id, task and a unique requestId. Keep watching the same job. Verify the final result. Never automatically retry or queue an uncertain correction.
+
 Keep the job ID. Use wait_agent with ids and the same cwd, or get_agent with id. Use send_message on the latest completed job to continue its session. Use cancel_agent to stop it. Verify results and report actual checks.
 Pass acceptance checks as criteria on the developer job. Inspections inherit them. Use inspect with the developer job ID and role verifier for numbered evidence. Check freshness and each assessment status with get_agent before relying on a review.
 

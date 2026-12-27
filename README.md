@@ -97,6 +97,25 @@ Every admitted job consumes one turn, including reviews, queued follow-ups, fail
 
 Delegate adds the input and output token counts reported in worker progress. Harnesses account for cached and reasoning tokens differently. The total cannot predict charges. A running job can exceed the threshold before it reports usage. Delegate checks again before starting queued work. Missing input or output counts from a finished worker block further launches when a token limit applies.
 
+### Live corrections for Codex
+
+The experimental `--steerable` option starts a fresh read-only Codex worker. Sign in once in a dedicated Codex home. Keep this directory free of `config.toml`. Ordinary jobs still use your regular login.
+
+```sh
+mkdir -p -m 700 "$HOME/.agent-delegate/codex"
+CODEX_HOME="$HOME/.agent-delegate/codex" codex login
+delegate run codex --background --steerable "Review session handling"
+delegate logs JOB_ID
+delegate steer JOB_ID --request-id focus-1 "Focus on refresh token expiry"
+delegate wait JOB_ID
+```
+
+Wait for `steering-ready` in the activity log. With MCP, pass `steerable: true` to `spawn_agent`, check activity with `get_agent` and `after: 0`, then call `steer_agent` with the original `cwd`, job `id`, correction in `task` and optional `requestId`.
+
+An `accepted` receipt confirms that Codex accepted input on the active turn. Check the final answer for compliance. The correction cannot undo earlier actions. It keeps the same job, deadline, budget turn and wake subscription. The supervisor remembers request IDs until the turn ends. Reusing an ID with different text returns `rejected`. If delivery is unknown, inspect the result before taking further action. Delegate never automatically retries or queues a correction.
+
+Steerable jobs use Codex app-server over stdio and a local Unix socket under `~/.agent-delegate`. The worker checks its read-only sandbox and approval policy and refuses unexpected MCP servers before sending the task. Codex stores the session in the dedicated home. Follow-ups resume it through ordinary Codex exec and cannot be steered.
+
 ### Queued follow-ups
 
 ```sh
@@ -151,6 +170,7 @@ Cleanup refuses locked worktrees, hidden index entries, local changes, untracked
 | `check_agent` | `delegate check ID` | Check developer evidence and integration blockers |
 | `cleanup_worktree` | `delegate cleanup ID [--apply]` | Preview or remove an integrated worktree |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
+| `steer_agent` | `delegate steer ID "correction"` | Correct an active steerable Codex job |
 | `send_message` | `delegate send ID [--queue] "task"` | Continue a session or queue a follow-up |
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
 | `cancel_agent` | `delegate cancel ID` | Request termination of the worker group |
@@ -220,7 +240,7 @@ A worker's effective access depends on native file tools, shell restrictions and
 
 Worktrees and branches remain for inspection. Delegate never merges or cleans up automatically.
 
-Workers use Claude print mode, Codex exec or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
+Workers use Claude print mode, Codex exec or app-server, or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
 
 Only use trusted projects and clients. The server runs with your OS identity and accepts an absolute project path from the host. A worktree does not isolate credentials, hooks, network access or other files. Worker processes inherit environment variables and can use existing provider accounts. The plugin blocks recursive use of its own tools in child processes. It cannot police unrelated tools or programs.
 

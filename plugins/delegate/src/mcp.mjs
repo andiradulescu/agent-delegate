@@ -24,7 +24,7 @@ import { prepare, publish } from './monitor.mjs'
 import { catalog } from './doctor.mjs'
 import { agents } from './agents.mjs'
 
-const version = '0.7.0-alpha.2'
+const version = '0.7.0-alpha.3'
 const string = { type: 'string', minLength: 1 }
 const limit = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const seconds = { type: 'integer', minimum: 1, maximum: Math.floor(0x7fffffff / 1000) }
