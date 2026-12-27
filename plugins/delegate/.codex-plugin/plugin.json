@@ -1,6 +1,6 @@
 {
   "name": "delegate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Delegate local tasks to Claude Code, Codex and Antigravity.",
   "author": {
     "name": "Andrei Radulescu",
@@ -16,5 +16,6 @@
       "Read",
       "Write"
     ]
-  }
+  },
+  "mcpServers": "./codex.mcp.json"
 }

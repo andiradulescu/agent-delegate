@@ -1,8 +1,9 @@
 ---
 name: delegate
-description: Delegate a task to another local coding harness (Claude Code, Codex or Antigravity) when the user requests it.
+description: Delegate to another local coding agent (Claude Code, Codex or Antigravity), inspect progress, continue a job or cancel it.
 ---
 
-Use the script relative to this skill directory. Keep the working directory at the project root.
-Run `node ../../src/cli.mjs run claude "task"`, substituting codex or agy as requested.
-Pass only relevant context. Treat worker output as advice and verify it. Never delegate from a delegated task.
+When the user authorizes delegation, use the delegate MCP tools. Never delegate from a delegated task.
+Use list_agents to check availability. Use spawn_agent with the absolute project cwd, agent (claude, codex or agy) and a bounded task. Use native model IDs only when requested. Default to read-only. Require explicit permission for workspace-write or worktree. Worktrees start at HEAD and exclude uncommitted changes. Never give workers overlapping writes.
+Keep the job ID. Use wait_agent with ids and the same cwd, or get_agent with id. Use send_message on the latest completed job to continue its session. Use cancel_agent to stop it. Verify results and report actual checks.
+If MCP is unavailable, run `node <absolute skill directory>/../../src/cli.mjs run <agent> --background "task"` from the project root and use `result <id>`, `send <id> "task"`, or `cancel <id>`. Worker authentication and network access may require scoped host permission. Never bypass approvals.

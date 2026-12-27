@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "delegate": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/src/mcp.mjs"
+      ]
+    }
+  }
+}

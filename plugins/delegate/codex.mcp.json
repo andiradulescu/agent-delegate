@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "delegate": {
+      "command": "./src/mcp.mjs",
+      "args": []
+    }
+  }
+}
