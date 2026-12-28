@@ -11,7 +11,7 @@ const usage = `Usage: npm run setup -- install|check|upgrade ${agents.join('|')}
 Choose the CLI where you type your prompts. To ask Claude from Codex, run both commands below.
 
   npm run setup -- install codex
-  node plugins/delegate/src/cli.mjs doctor claude
+  npm run doctor -- claude
 
 Restart Codex in your project after installation. Use check to verify an existing
 installation and upgrade after pulling changes into this checkout.`
@@ -153,14 +153,15 @@ function main() {
     )
   checkFiles(result)
   console.log(host + ' Delegate ' + version + ' enabled. Start a fresh session to load changes.')
+}
+
+try {
+  main()
   if (action === 'install') {
     const workers = agents.filter((agent) => agent !== host)
     console.log('Check a worker before delegating. Run one of these commands from this checkout.')
-    for (const worker of workers) console.log('  node plugins/delegate/src/cli.mjs doctor ' + worker)
+    for (const worker of workers) console.log('  npm run doctor -- ' + worker)
   }
-}
-try {
-  main()
 } catch (error) {
   console.error(launchMessage(host, error))
   process.exitCode = 1

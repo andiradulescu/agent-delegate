@@ -16,7 +16,8 @@
     "test": "node --test --test-concurrency=2 tests/*.test.mjs",
     "matrix": "node conformance/matrix.mjs",
     "discussion": "node conformance/discussion.mjs",
-    "setup": "node setup.mjs"
+    "setup": "node setup.mjs",
+    "doctor": "node plugins/delegate/src/cli.mjs doctor"
   },
   "bin": {
     "delegate": "plugins/delegate/src/cli.mjs"

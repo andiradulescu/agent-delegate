@@ -124,7 +124,7 @@ test('setup and matrix reject invalid requests and identify missing hosts withou
   })
   assert.equal(help.status, 0, help.stderr)
   assert.match(help.stdout, /npm run setup -- install codex/)
-  assert.match(help.stdout, /doctor claude/)
+  assert.match(help.stdout, /npm run doctor -- claude/)
   assert.equal(help.stderr, '')
   assert.deepEqual(readdirSync(HOME), [])
   for (const [file, args] of [
