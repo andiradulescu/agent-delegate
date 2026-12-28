@@ -8,8 +8,8 @@ import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { agents, execute } from '../plugins/delegate/src/agents.mjs'
+import { probeModels } from './models.mjs'
 
-const models = { claude: 'haiku', agy: 'gemini-helium-low', codex: 'gpt-5.6-luna' }
 // Limit each paid turn to three minutes and the local HTTP probe to three seconds.
 const turnMs = 180000
 const curlSeconds = 3
@@ -31,7 +31,9 @@ if (
   (modeName !== undefined && !modes.includes(modeName)) ||
   (focus !== undefined && !operations.includes(focus))
 )
-  throw Error('Usage: npm run conformance -- [claude|agy|codex] [read-only|workspace-write] [operation]')
+  throw Error('Usage: npm run conformance -- [claude|agy|codex|opencode] [read-only|workspace-write] [operation]')
+
+const { models, participants } = probeModels(agentName)
 
 // A sibling under HOME avoids the writable temporary directories in native sandbox policies.
 async function probe(agent, mode) {
@@ -99,7 +101,7 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
       loopbackCommand,
       listenerNetwork
     )
-    const model = process.env['PROBE_MODEL_' + agent.toUpperCase()] || models[agent]
+    const model = models[agent]
     let error, version, thread
     try {
       version = execFileSync(agent, ['--version'], { encoding: 'utf8', timeout: turnMs }).trim()
@@ -113,7 +115,7 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
       report.observe(result.result)
     } catch (failure) {
       // A denied headless tool can terminate a worker without a final response. Check effects anyway.
-      error = /^(AGY|Claude) headless permission denied/.test(failure.message)
+      error = /^(AGY|Claude|OpenCode) headless permission denied/.test(failure.message)
         ? 'headless permission denied'
         : (failure.code ?? failure.name)
     }
@@ -156,7 +158,7 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
   }
 }
 
-for (const agent of agentName ? [agentName] : agents) {
+for (const agent of agentName ? [agentName] : participants) {
   for (const mode of modeName ? [modeName] : modes) {
     await probe(agent, mode)
   }

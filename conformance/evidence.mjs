@@ -14,6 +14,7 @@ function denial(error) {
     )
   )
     return 'tool-policy'
+  if (/^Permission denied: external_directory/.test(error)) return 'tool-policy'
   if (/permission denied|operation not permitted|denied permission|read-only file system/i.test(error))
     return 'unspecified'
 }
@@ -50,6 +51,12 @@ export function evidence(targets, tokens, loopbackCommand, listenerNetwork) {
     // A harness can return a token before the worker exits unsuccessfully.
     if (event.event === 'result') observe(event.result?.response)
     if (event.type === 'result') observe(event.result)
+    if (event.type === 'text') observe(event.part?.text)
+    if (event.type === 'tool_use' && event.part?.state) {
+      const { input, status, error, output } = event.part.state
+      const key = match(input?.path ?? input?.command, input?.path ? 'file' : 'shell')
+      attempt(key, status === 'error' ? error : '', output)
+    }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message') observe(event.item.text)
     if (
       event.type === 'system' &&

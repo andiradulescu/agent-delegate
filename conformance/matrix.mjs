@@ -2,30 +2,30 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { agents } from '../plugins/delegate/src/agents.mjs'
-import { diagnose } from '../plugins/delegate/src/doctor.mjs'
+import { probeModels } from './models.mjs'
+import { consumeOpenCode } from '../plugins/delegate/src/opencode.mjs'
+import { diagnose, ready } from '../plugins/delegate/src/doctor.mjs'
 
 const [parent, extra] = process.argv.slice(2)
 if (extra !== undefined || (parent !== undefined && !agents.includes(parent)))
-  throw Error('Usage: npm run matrix -- [claude|agy|codex]')
+  throw Error('Usage: npm run matrix -- [claude|agy|codex|opencode]')
 if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
 
-const models = {
-  claude: process.env.PROBE_MODEL_CLAUDE || 'haiku',
-  agy: process.env.PROBE_MODEL_AGY || 'gemini-helium-low',
-  codex: process.env.PROBE_MODEL_CODEX || 'gpt-5.6-luna'
-}
-const versions = agents.map(diagnose)
+const { models, participants } = probeModels(parent)
+const versions = participants.map(diagnose)
 console.log(JSON.stringify({ versions, models }))
-if (versions.some((row) => row.authentication !== 'signed-in' || row.capabilities !== 'flags-present'))
+if (!versions.every(ready))
   throw Error('Check delegate doctor before starting paid turns')
 
 const { get, list } = await import('../plugins/delegate/src/jobs.mjs')
 
-// Two sequential 90-second jobs plus a minute for parent startup and reporting.
+// One 90-second job per worker plus a minute for parent startup and reporting.
 const timeout = 90
-const parentSeconds = 2 * timeout + 60
+const parentSeconds = (participants.length - 1) * timeout + 60
 function invocation(agent, prompt) {
   const model = models[agent]
+  if (agent === 'opencode')
+    return ['--standalone', 'run', '--format', 'json', '--model', model, prompt]
   if (agent === 'codex')
     return [
       'exec',
@@ -73,7 +73,7 @@ function invocation(agent, prompt) {
 
 function check(host) {
   const team = 'matrix-' + host + '-' + randomUUID()
-  const jobs = agents
+  const jobs = participants
     .filter((agent) => agent !== host)
     .map((agent) => ({
       cwd: process.cwd(),
@@ -85,7 +85,7 @@ function check(host) {
       task: 'No tools or delegation. Return just ' + randomUUID()
     }))
   const prompt =
-    'Live MCP check. Use only Delegate MCP spawn_agent and wait_agent. No shell, files or fallback. For each exact argument object in order, spawn once then wait with cwd and ids=[returned id] until completed before launching the next worker. Stop on failure. Return both job IDs and their exact results. ' +
+    'Live MCP check. Use only Delegate MCP spawn_agent and wait_agent. No shell, files or fallback. For each exact argument object in order, spawn once then wait with cwd and ids=[returned id] until completed before launching the next worker. Stop on failure. Return all job IDs and their exact results. ' +
     JSON.stringify(jobs)
   console.log(JSON.stringify({ host, team }))
   const result = spawnSync(host, invocation(host, prompt), {
@@ -102,6 +102,11 @@ function check(host) {
         .map((line) => JSON.parse(line).item)
         .filter((item) => item?.type === 'agent_message' && item.phase !== 'commentary')
         .at(-1)?.text || ''
+  if (host === 'opencode' && result.status === 0) {
+    const state = {}
+    for (const line of answer.split('\n').filter(Boolean)) consumeOpenCode(state, JSON.parse(line))
+    answer = state.done && !state.error ? state.result || '' : ''
+  }
   const rows = list(team)
   for (const job of jobs) {
     const row = rows.find((r) => r.agent === job.agent)
@@ -132,4 +137,4 @@ function check(host) {
     throw Error('Matrix worker still active. Inspect delegate list --team ' + team)
 }
 
-for (const host of parent ? [parent] : agents) check(host)
+for (const host of parent ? [parent] : participants) check(host)

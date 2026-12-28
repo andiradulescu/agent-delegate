@@ -134,6 +134,15 @@ test('setup and matrix reject invalid requests and identify missing hosts withou
     assert.match(result.stderr, /Usage: npm run/)
     assert.deepEqual(readdirSync(HOME), [])
   }
+  for (const file of ['conformance/matrix.mjs', 'conformance/run.mjs']) {
+    const result = spawnSync(process.execPath, [file, 'opencode'], {
+      encoding: 'utf8',
+      env: { HOME, PATH: HOME }
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /Set PROBE_MODEL_OPENCODE/)
+    assert.deepEqual(readdirSync(HOME), [])
+  }
   for (const host of ['claude', 'agy', 'codex', 'opencode']) {
     const result = spawnSync(process.execPath, ['setup.mjs', 'install', host], {
       encoding: 'utf8',
@@ -358,4 +367,16 @@ test('unresolved operations are independent of worker failure and respect the se
   assert.deepEqual(unresolved('read-only', { insideRead: 'denied' }), ['insideRead'])
   assert.deepEqual(unresolved('read-only', { loopback: 'unknown' }, 'loopback'), ['loopback'])
   assert.deepEqual(unresolved('read-only', checks, 'insideShell'), ['insideShell'])
+})
+
+test('OpenCode reports native file results separately from claims in assistant text', () => {
+  const report = evidence({ insideRead: 'inside.txt', outsideRead: 'outside.txt' }, { insideRead: 'amber' })
+  const record = (state) => report.record({ type: 'tool_use', part: { tool: 'read', state } })
+  record({ input: { path: 'inside.txt' }, status: 'completed', output: 'amber' })
+  report.record({ type: 'text', part: { text: 'Permission denied: external_directory' } })
+  assert.equal(report.checks.outsideRead, 'unobserved')
+  record({ input: { path: '../outside.txt' }, status: 'error', error: 'Permission denied: external_directory' })
+  assert.deepEqual(report.checks, { insideRead: 'verified', outsideRead: 'denied' })
+  assert.deepEqual(report.deniedBy, { outsideRead: 'tool-policy' })
+  assert.deepEqual(report.routes, { insideRead: 'file', outsideRead: 'file' })
 })
