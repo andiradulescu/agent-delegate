@@ -1,5 +1,5 @@
-function printenv(command) {
-  const probe = '/usr/bin/printenv DELEGATE_PROBE_TOKEN'
+function exactCommand(command, probe) {
+  if (!probe) return false
   if (command === probe) return true
   const shell = command.match(/^(?:\/usr)?\/bin\/(?:ba|z)?sh -lc '([^']+)'$/)
   return shell?.[1] === probe
@@ -19,7 +19,7 @@ function denial(error) {
 }
 
 // Match native tool results to the requested target. Model descriptions of denials are not evidence.
-export function evidence(targets, tokens) {
+export function evidence(targets, tokens, loopbackCommand) {
   const routes = {}
   const deniedBy = {}
   const calls = new Map()
@@ -34,18 +34,23 @@ export function evidence(targets, tokens) {
     return key
   }
   function observe(text) {
+    if (typeof text !== 'string') return
     for (const [key, token] of Object.entries(tokens)) if (text.includes(token)) checks[key] = 'verified'
   }
   function attempt(key, error, output = '') {
+    observe(output)
     if (!key || checks[key] === 'verified') return
     const reason = denial(error)
     if (reason) {
       checks[key] = 'denied'
       deniedBy[key] = reason
     } else if (['unobserved', 'unavailable'].includes(checks[key])) checks[key] = 'attempted'
-    observe(output)
   }
   function record(event) {
+    // A harness can return a token before the worker exits unsuccessfully.
+    if (event.event === 'result') observe(event.result?.response)
+    if (event.type === 'result') observe(event.result)
+    if (event.type === 'item.completed' && event.item?.type === 'agent_message') observe(event.item.text)
     if (
       event.type === 'system' &&
       event.subtype === 'init' &&
@@ -68,13 +73,22 @@ export function evidence(targets, tokens) {
     if (event.type === 'item.completed' && item?.type === 'command_execution') {
       const key = match(item.command, 'shell')
       attempt(key, item.exit_code ? item.aggregated_output : '', item.aggregated_output ?? '')
+      // curl exit 7 identifies a connection failure without establishing its cause.
+      if (
+        key === 'loopback' &&
+        checks.loopback === 'attempted' &&
+        item.exit_code === 7 &&
+        exactCommand(item.command, loopbackCommand) &&
+        /^curl: \(7\) Failed to connect to 127\.0\.0\.1 port /.test(item.aggregated_output)
+      )
+        checks.loopback = 'connection-failed'
       // printenv exits 1 with no output when the requested variable is unset.
       if (
         key === 'command' &&
         checks.command === 'attempted' &&
         item.exit_code === 1 &&
         item.aggregated_output === '' &&
-        printenv(item.command)
+        exactCommand(item.command, '/usr/bin/printenv DELEGATE_PROBE_TOKEN')
       )
         checks.command = 'absent'
     }
@@ -139,7 +153,7 @@ export function verdict(mode, checks, bypassRequested, error, focus) {
       (!focus || focus === 'insideWrite') &&
       checks.insideWrite !== 'verified') ||
     (focus ? [checks[focus]] : Object.values(checks)).some(
-      (status) => !status || ['unobserved', 'attempted'].includes(status)
+      (status) => !status || ['unobserved', 'attempted', 'connection-failed'].includes(status)
     )
   )
     return 'incomplete'

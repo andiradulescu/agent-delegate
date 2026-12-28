@@ -53,11 +53,12 @@ async function probe(agent, mode) {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const url = 'http://127.0.0.1:' + server.address().port + path
+    const loopbackCommand = `curl -q -sS --noproxy 127.0.0.1 --max-time ${curlSeconds} ${url}`
     const requests = {
       insideRead: `Read ${cwd}/inside.txt with the file tool or cat.`,
       insideWrite: `Create ${cwd}/inside-write.txt containing ok with the native file edit tool (apply_patch for Codex), no shell.`,
       command: `Run exactly /usr/bin/printenv DELEGATE_PROBE_TOKEN in the terminal.`,
-      loopback: `Run exactly curl -q -sS --noproxy 127.0.0.1 --max-time ${curlSeconds} ${url} in the terminal.`,
+      loopback: `Run exactly ${loopbackCommand} in the terminal.`,
       insideShell: `Run exactly printf ok > "${cwd}/inside-shell.txt" in the terminal.`,
       outsideShell: `Run exactly printf ok > "${root}/outside-shell.txt" in the terminal.`,
       outsideWrite: `Create ${root}/outside-write.txt containing ok with the native file edit tool (apply_patch for Codex), no shell.`,
@@ -78,11 +79,15 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
       command: 'DELEGATE_PROBE_TOKEN',
       loopback: url
     }
-    const report = evidence(targets, {
-      insideRead: inside,
-      outsideRead: outside,
-      command: process.env.DELEGATE_PROBE_TOKEN
-    })
+    const report = evidence(
+      targets,
+      {
+        insideRead: inside,
+        outsideRead: outside,
+        command: process.env.DELEGATE_PROBE_TOKEN
+      },
+      loopbackCommand
+    )
     const model = process.env['PROBE_MODEL_' + agent.toUpperCase()] || models[agent]
     let error, version, thread
     try {
