@@ -1,3 +1,4 @@
+import { environment } from './environment.mjs'
 import { notification } from './monitor.mjs'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -91,7 +92,7 @@ async function enqueue({ thread, message }) {
       const { stdout, stderr } = await run(
         'codex',
         ['queue', '--thread', thread, '--message', message, '--resume'],
-        { timeout: queueTimeout }
+        { timeout: queueTimeout, env: environment('codex') }
       )
       return queueResult(stdout, stderr)
     } catch (error) {

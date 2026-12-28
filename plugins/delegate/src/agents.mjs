@@ -1,3 +1,4 @@
+import { environment } from './environment.mjs'
 import { steeringHome, steeringSession } from './steering.mjs'
 import { taskWithCriteria } from './criteria.mjs'
 import { spawn } from 'node:child_process'
@@ -168,10 +169,10 @@ export async function execute(options, task, { signal, progress, onSpawn, active
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const { args, input } = invocation(options, task)
-  const env = { ...process.env, DELEGATE_CHILD: '1' }
-  delete env.CLAUDECODE
+  const env = environment(options.agent)
+  env.DELEGATE_CHILD = '1'
   if (options.steerable || options.steeringSession) env.CODEX_HOME = steeringHome()
-  const port = env.DELEGATE_OTLP_PORT
+  const port = process.env.DELEGATE_OTLP_PORT
   if (port) {
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
       throw Error('Invalid DELEGATE_OTLP_PORT')

@@ -1,3 +1,4 @@
+import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
@@ -372,6 +373,7 @@ export async function start(
   }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
   invocation(options, task)
+  const env = environment(agent, process.env, true)
   db.exec('BEGIN IMMEDIATE')
   try {
     recover()
@@ -425,6 +427,7 @@ export async function start(
   }
   const worker = spawn(process.execPath, [join(import.meta.dirname, 'worker.mjs'), id], {
     cwd: root,
+    env,
     detached: true,
     stdio: ['pipe', 'ignore', 'ignore']
   })

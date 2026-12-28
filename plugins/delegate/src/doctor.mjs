@@ -1,10 +1,11 @@
+import { environment } from './environment.mjs'
 import { spawnSync } from 'node:child_process'
 import { agents, invocation } from './agents.mjs'
 
 // Bound local CLI diagnostics even if a credential helper cannot respond.
 const timeout = 5000
 function probe(agent, ...args) {
-  return spawnSync(agent, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' })
+  return spawnSync(agent, args, { env: environment(agent), encoding: 'utf8', timeout, killSignal: 'SIGKILL' })
 }
 
 function installation(agent) {

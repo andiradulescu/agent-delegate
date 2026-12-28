@@ -272,7 +272,19 @@ Worktrees and branches remain for inspection. Delegate never merges or cleans up
 
 Workers use Claude print mode, Codex exec or app-server, or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
 
-Only use trusted projects and clients. The server runs with your OS identity and accepts an absolute project path from the host. A worktree does not isolate credentials, hooks, network access or other files. Worker processes inherit environment variables and can use existing provider accounts. The plugin blocks recursive use of its own tools in child processes. It cannot police unrelated tools or programs.
+### Worker environment
+
+Delegate filters the environment before launching the supervisor, worker, diagnostics and Codex wake command. Workers receive common operating system, locale, proxy, CA certificate and toolchain settings. Claude and Codex receive their own provider settings. AGY receives SSH session metadata. The [exact list](plugins/delegate/src/environment.mjs) also shows which settings the supervisor needs for wake delivery and telemetry.
+
+To pass additional variables, list their names in `DELEGATE_ENV_CLAUDE`, `DELEGATE_ENV_CODEX` or `DELEGATE_ENV_AGY` in the launching environment. For example, a Claude setup using an AWS profile can run this check.
+
+```sh
+DELEGATE_ENV_CLAUDE=AWS_PROFILE,AWS_REGION delegate doctor claude
+```
+
+Set the same names for actual launches. With MCP, the host must supply both the list and the named variables to the server. Wildcards, assignments and Delegate controls are rejected. Only pass values you trust the worker and its tools to read. Provider tokens, authenticated proxies and custom headers can contain secrets. Shell startup files, project hooks and native CLI settings can load additional values. Environment filtering does not restrict filesystem or network access.
+
+Only use trusted projects and clients. The server runs with your OS identity and accepts an absolute project path from the host. A worktree does not isolate credentials, hooks, network access or other files. Workers can use existing provider accounts and read files accessible to their native tools. The plugin blocks recursive use of its own tools in child processes. It cannot police unrelated tools or programs.
 
 Job state and final answers are local in `~/.agent-delegate/jobs.db`. Native harnesses retain their own histories. The optional [OTLP forwarder](telemetry/README.md) records delivery metadata separately. No forwarder starts on plugin installation.
 
