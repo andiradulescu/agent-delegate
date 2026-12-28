@@ -111,3 +111,25 @@ test('monitor consumes suppression, reports interruptions and rejects arbitrary 
   }
   await assert.rejects(monitor('../outside'), /Invalid subscription ID/)
 })
+
+test('a handoff parent watches the reply without taking ownership of the question event', (t) => {
+  const db = fixture()
+  t.after(() => db.close())
+  const next = randomUUID()
+  const question = subscribe(db, root, [a], 'on-completion', parent)
+  db.prepare("UPDATE jobs SET status='completed',output=? WHERE id=?").run(
+    JSON.stringify({ needsAnswer: true, result: 'DELEGATE_QUESTION: private choice?' }),
+    a
+  )
+  const notice = claim(db, question.id)
+  assert.equal(notice.thread, parent)
+  assert.doesNotMatch(notice.message, /private choice/)
+  assert.throws(() => acknowledge(db, root, question.id, next), /Unknown event/)
+  const reply = subscribe(db, root, [b], 'on-completion', next)
+  db.prepare("UPDATE jobs SET status='completed' WHERE id=?").run(b)
+  assert.equal(claim(db, reply.id).thread, next)
+  assert.throws(() => acknowledge(db, root, reply.id, parent), /Unknown event/)
+  assert.deepEqual(acknowledge(db, root, reply.id, next), [b])
+  assert.deepEqual(acknowledge(db, root, question.id, parent), [a])
+  assert.deepEqual(acknowledge(db, root, question.id, parent), [])
+})

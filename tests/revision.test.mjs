@@ -207,6 +207,22 @@ test('delivery checks track failed criteria across turns and guard worktree inte
   db.prepare("UPDATE jobs SET status='cancelled',output='{}' WHERE id='cancelled'").run()
   assert.equal(check('two').checks[0].status, 'unverified')
   verify('blue', 'two', second, 'pass')
+  const question = JSON.stringify({ result: 'DELEGATE_QUESTION: Which case?', needsAnswer: true })
+  const inspection = JSON.stringify({
+    cwd: tree,
+    mode: 'read-only',
+    inspect: 'two',
+    role: 'verifier',
+    criteria,
+    revision: second
+  })
+  insert.run('asking', root, inspection, question, null)
+  assert.match(check('two').blockers.join(' '), /needs an answer/)
+  insert.run('interrupted', root, inspection, '{}', 'asking')
+  db.prepare("UPDATE jobs SET status='failed',event='started' WHERE id='interrupted'").run()
+  assert.match(check('two').blockers.join(' '), /needs an answer/)
+  verify('answered', 'two', second, 'pass')
+  db.prepare("UPDATE jobs SET parent='interrupted' WHERE id='answered'").run()
   const good = check('two', 0)
   assert.equal(good.checks[0].status, 'pass')
   assert.deepEqual(good.checks[0].priorFailures, ['red'])

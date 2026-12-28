@@ -104,7 +104,7 @@ function unpack(row) {
 function checked(job) {
   if (job.inspect && job.status === 'completed') {
     job.freshness = freshness(job.cwd, job.revision)
-    if (job.freshness === 'current' && job.role === 'verifier' && job.criteria)
+    if (!job.needsAnswer && job.freshness === 'current' && job.role === 'verifier' && job.criteria)
       job.assessment = assessment(job.criteria, job.result)
   }
   return job
@@ -200,7 +200,7 @@ export function handoff(team, input, root = current) {
   try {
     rows = db
       .prepare(
-        `SELECT id, parent, status, event, options FROM jobs AS turn
+        `SELECT id, parent, status, event, options, json_extract(output,'$.needsAnswer') AS needsAnswer FROM jobs AS turn
       WHERE root=? AND json_extract(options,'$.team')=?
       AND (status IN ('queued','running','cancelling') OR NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND ${continued}))
       ORDER BY turn.rowid`
@@ -241,7 +241,7 @@ export function handoff(team, input, root = current) {
   }
   // Inspect the filesystem outside the transaction, once per implementation.
   const inspections = new Map()
-  const jobs = rows.map(({ id, parent, status, event, options }) => {
+  const jobs = rows.map(({ id, parent, status, event, options, needsAnswer }) => {
     const { agent, model, role, mode, cwd, inspect, session, removed, revision } = JSON.parse(options)
     if (inspect && !inspections.has(inspect)) inspections.set(inspect, freshness(cwd, revision))
     const state = inspections.get(inspect)
@@ -261,6 +261,7 @@ export function handoff(team, input, root = current) {
       inspect,
       removed,
       freshness: state,
+      needsAnswer: needsAnswer ? true : undefined,
       canResume
     }
   })
@@ -327,6 +328,7 @@ export async function start(
   if (parent) {
     const prior = get(parent, root)
     if (queue) {
+      if (prior.needsAnswer) throw Error('Answer the worker question with an explicit follow-up')
       if (prior.status === 'queued' && prior.queue) throw Error('Cannot chain queued follow-ups')
       if (!['running', 'queued', 'completed'].includes(prior.status))
         throw Error('Cannot queue after an unsuccessful turn')
@@ -339,6 +341,7 @@ export async function start(
   }
   if (inspect) {
     const source = get(inspect, root)
+    if (source.needsAnswer) throw Error('Answer the developer question before inspection')
     if (
       mode !== 'read-only' ||
       !['worktree', 'workspace-write'].includes(source.mode) ||
@@ -488,6 +491,7 @@ export async function supervise(id, task) {
             break
           }
           if (prior.status !== 'completed') throw Error('Previous turn did not complete successfully')
+          if (prior.needsAnswer) throw Error('Previous turn needs an answer. Send it to ' + prior.id)
           if (!prior.session) throw Error('Previous turn returned no native session ID')
           job.session = prior.session
           break
@@ -575,6 +579,8 @@ export async function supervise(id, task) {
     })
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     if (before) Object.assign(answer, delivery(job.cwd, before))
+    if (job.team && /^DELEGATE_QUESTION:[ \t]+\S[^\r\n]*$/.test(answer.result.trim()))
+      answer.needsAnswer = true
     update(id, 'completed', answer)
   } catch (error) {
     update(id, 'failed', { error: error.message })
@@ -635,6 +641,7 @@ export function check(id, root = current) {
     throw Error('Expected a completed implementation job')
   const state = freshness(job.cwd, job.revision)
   const blockers = []
+  if (job.needsAnswer) blockers.push('The developer needs an answer.')
   if (state !== 'current') blockers.push('Implementation revision is ' + state + '.')
   if (hasLaterTurn(root, id)) blockers.push('A later turn exists. Check the latest implementation.')
   if (!job.criteria) blockers.push('No acceptance criteria were recorded.')
@@ -645,6 +652,8 @@ export function check(id, root = current) {
     reports: []
   }))
   const reviews = []
+  const questions = new Set()
+  const questionByTurn = new Map()
   const inspections = db.prepare(
     "SELECT * FROM jobs WHERE root=? AND json_extract(options,'$.inspect')=? ORDER BY rowid"
   )
@@ -654,8 +663,17 @@ export function check(id, root = current) {
       const review = unpack(row)
       if (turn === job) {
         reviews.push({ id: review.id, role: review.role, status: review.status })
+        // Failed attempts carry the question forward until a continuation completes.
+        const pending = questionByTurn.get(review.parent)
+        if (pending && review.status === 'completed') questions.delete(pending)
+        else if (pending) questionByTurn.set(review.id, pending)
+        if (review.needsAnswer) {
+          questions.add(review.id)
+          questionByTurn.set(review.id, review.id)
+        }
       }
-      if (review.status !== 'completed' || review.role !== 'verifier' || !checks.length) continue
+      if (review.needsAnswer || review.status !== 'completed' || review.role !== 'verifier' || !checks.length)
+        continue
       if (!turn.revision || review.revision?.fingerprint !== turn.revision.fingerprint) continue
       for (const report of assessment(job.criteria, review.result)) {
         const item = checks[report.criterion - 1]
@@ -669,6 +687,7 @@ export function check(id, root = current) {
     if (!turn.parent) break
     turn = lookup(turn.parent, root)
   }
+  for (const id of questions) blockers.push('Inspection needs an answer ' + id)
   for (const review of reviews) {
     if (review.status === 'completed') continue
     if (

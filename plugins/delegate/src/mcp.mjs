@@ -94,7 +94,7 @@ tool(
 )
 tool(
   'send_message',
-  'Continue the latest terminal job or set queue to true for one follow-up after the active turn succeeds. Returns a new job ID.',
+  'Continue the latest terminal job. Answer needsAnswer with the asking job ID and no queue. Set queue to true only for an unconditional follow-up after success. Watch the returned job ID.',
   { cwd, id: string, task: string, timeout: seconds, queue: { type: 'boolean' } },
   ['cwd', 'id', 'task']
 )

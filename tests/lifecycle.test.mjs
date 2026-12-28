@@ -308,3 +308,31 @@ test('MCP budgets validate limits and flag incomplete usage without treating it 
   assert.match(cli(home, 'send', id, 'continue').stderr, /Missing usage/)
   assert.equal(state.jobs[0].canResume, false)
 })
+
+test('a team question stops queued work and keeps the asking session available for an explicit answer', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const id = reserve(home, 'read-only', process.pid, Date.now(), { team: 'api', agent: 'agy' })
+  const queued = JSON.parse(cli(home, 'send', id, '--queue', '--json', 'proceed').stdout)
+  db.prepare(
+    "UPDATE jobs SET status='completed',options=json_set(options,'$.session','abc'),output=? WHERE id=?"
+  ).run(JSON.stringify({ result: 'DELEGATE_QUESTION: private choice?', needsAnswer: true }), id)
+  const skipped = JSON.parse(cli(home, 'wait', queued.id, '--json', '--timeout', '5').stdout)[0]
+  assert.match(skipped.error, /answer/i)
+  assert.equal(skipped.session, undefined)
+  assert.match(cli(home, 'send', id, '--queue', 'continue').stderr, /answer/i)
+  const summary = cli(home, 'handoff', 'api', '--json').stdout
+  assert.doesNotMatch(summary, /private choice|"session"/)
+  const asking = JSON.parse(summary).jobs.find((job) => job.id === id)
+  assert.equal(asking.needsAnswer, true)
+  assert.equal(asking.canResume, true)
+  assert.match(cli(home, 'handoff', 'api').stdout, /needs answer/)
+  const result = cli(home, 'result', id)
+  assert.equal(result.status, 1)
+  assert.match(result.stdout, /private choice/)
+  assert.equal(cli(home, 'wait', id).status, 1)
+  const reply = JSON.parse(cli(home, 'send', id, '--json', 'choose A').stdout)
+  assert.equal(reply.parent, id)
+  assert.equal(reply.session, 'abc')
+  assert.equal(reply.team, 'api')
+  assert.match(reply.error, /ENOENT/)
+})

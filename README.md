@@ -100,6 +100,22 @@ With MCP, call `team_handoff` with `cwd` and `team`. Add one of `note`, `decisio
 
 The handoff shows active jobs, latest turns and retry points. `canResume` indicates a recorded session eligible for a follow-up. The harness must still recognize that session. Read results by ID, confirm permissions and recheck the checkout before resuming. Use `delegate list --team login` for full history. Wake subscriptions stay with their original parent.
 
+### Worker questions
+
+For a team job that may need a decision, include this instruction in the task.
+
+> If blocked, stop and return only one line starting with `DELEGATE_QUESTION: ` followed by your question.
+
+The turn completes and releases its worker slot. Use a completion watch. The result and team handoff flag the job with `needsAnswer: true`. The question stays in the result. CLI `run`, `result`, `wait` and foreground `send` return exit code 1 when an answer is needed.
+
+```sh
+delegate handoff login
+delegate result JOB_ID
+delegate send JOB_ID "Use the existing session lifetime. Continue with the agreed checks."
+```
+
+With MCP, read the result with `get_agent`, then use `send_message` with that job ID and the original `cwd`. Check the request against the authorized scope first. The reply consumes a new turn in the same session and keeps its permissions. Watch the returned job ID. A queued follow-up stops before launch if the worker asks a question. A handoff note alone cannot answer a worker.
+
 ### Team limits
 
 Set either limit before launching workers or tighten it during the task. This example allows six jobs on team `login` and stops further launches once workers report 100,000 tokens.

@@ -84,6 +84,7 @@ function formatEvent(entry) {
 
 function unsuccessful(job) {
   return (
+    job.needsAnswer ||
     ['failed', 'cancelled'].includes(job.status) ||
     (job.freshness && job.freshness !== 'current') ||
     job.assessment?.some((row) => row.status !== 'pass')
@@ -236,6 +237,7 @@ async function main() {
               job.mode,
               job.inspect && 'inspect ' + job.inspect,
               job.freshness,
+              job.needsAnswer && 'needs answer',
               job.removed ? 'removed' : job.canResume && 'resumable',
               job.mode === 'worktree' && job.cwd
             ]
