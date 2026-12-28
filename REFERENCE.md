@@ -234,7 +234,8 @@ Cleanup refuses locked worktrees, hidden index entries, local changes, untracked
 | `list_agents` | `delegate agents` | Probe installed CLI versions |
 | `spawn_agent` | `delegate run AGENT --background "task"` | Start a worker |
 | `team_handoff` | `delegate handoff TEAM` | Recover current turns, decisions and open questions |
-| `get_agent` | `delegate result ID` or `delegate list` | Read progress, results or team history |
+| `get_agent` | `delegate list` | List job summaries without answer text |
+| `get_agent` with `id` | `delegate result ID` | Read one job’s final answer or failure |
 | `check_agent` | `delegate check ID` | Check developer evidence and integration blockers |
 | `cleanup_worktree` | `delegate cleanup ID [--apply]` | Preview or remove an integrated worktree |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
