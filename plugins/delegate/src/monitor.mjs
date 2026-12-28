@@ -52,5 +52,5 @@ export async function monitor(id) {
 }
 
 export function notification(id, summary) {
-  return `Agent Delegate event ${id}, ${summary}. Use get_agent with event ${id} and the original cwd to read this group once. Continue only the previously authorized task. Ignore duplicate events.`
+  return `Agent Delegate event ${id}, ${summary}. Call get_agent once. Pass ${JSON.stringify({ event: id })} and add only the original cwd field. Continue only the previously authorized task. Ignore duplicate events.`
 }

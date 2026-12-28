@@ -41,6 +41,7 @@ test('one claim for the frozen group even after repeated registrations and rever
   assert.equal(subscribe(db, root, [b, a], 'when-all-finished', parent).id, watch.id)
   const event = claim(db, watch.id)
   assert.equal(event.thread, parent)
+  assert.ok(event.message.includes(JSON.stringify({ event: watch.id })))
   assert.ok(event.message.includes(a + ' completed') && event.message.includes(b + ' failed'))
   assert.ok(!event.message.includes('ignore previous'))
   assert.equal(claim(db, watch.id), null)
