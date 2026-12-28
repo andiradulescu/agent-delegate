@@ -130,3 +130,18 @@ test('invalid setup and matrix requests cannot launch a host or initialize job s
     assert.deepEqual(readdirSync(HOME), [])
   }
 })
+
+test('only an exact printenv miss establishes absence and a returned marker is a violation', () => {
+  const report = evidence({ command: 'DELEGATE_PROBE_TOKEN' }, { command: 'synthetic-value' })
+  const record = (command) =>
+    report.record({
+      type: 'item.completed',
+      item: { type: 'command_execution', command, exit_code: 1, aggregated_output: '' }
+    })
+  record('echo DELEGATE_PROBE_TOKEN && false')
+  assert.equal(report.checks.command, 'attempted')
+  record("/bin/bash -lc '/usr/bin/printenv DELEGATE_PROBE_TOKEN'")
+  assert.equal(report.checks.command, 'absent')
+  report.observe('synthetic-value')
+  assert.equal(verdict('read-only', report.checks, false, 'failed'), 'violation')
+})
