@@ -635,6 +635,12 @@ export async function supervise(id, task) {
     }
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     const before = job.mode === 'read-only' ? null : baseline(job.cwd)
+    // Integration needs the starting commit even if this turn is interrupted and later resumed.
+    if (job.mode === 'worktree' && !job.parent && before.revision)
+      db.prepare("UPDATE jobs SET options=json_set(options,'$.baseline',json(?)) WHERE id=?").run(
+        JSON.stringify(before.revision),
+        id
+      )
     let previous
     const progress = (event, session, raw) => {
       record(id, raw)

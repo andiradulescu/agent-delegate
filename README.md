@@ -204,7 +204,7 @@ A completed worker can report a failed check. Read the evidence and run any miss
 
 Delegate records the Git baseline and final revision for each successful write turn. `changedPaths` covers observed differences during that turn, including concurrent edits. It cannot establish authorship. Inspections require a recorded revision. A job with `revisionError` needs manual review.
 
-Delegate compares HEAD, staging state and Git-visible dirty and untracked files across the checkout at inspection start, finish and result retrieval. A mismatch invalidates the assessment. The raw answer remains available as history. These checks do not lock the checkout, cover ignored files or detect changes undone between checks.
+Delegate compares HEAD, staging state and Git-visible dirty and untracked files across the checkout at inspection start, finish and result retrieval. Git index flags that hide tracked edits (`assume-unchanged` or `skip-worktree`) make verification unavailable, including in sparse checkouts that use them. A mismatch invalidates the assessment. The raw answer remains available as history. These checks do not lock the checkout, cover ignored files or detect changes undone between checks.
 
 ### Rechecking a fix
 

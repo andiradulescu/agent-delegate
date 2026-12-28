@@ -60,6 +60,34 @@ test('revisions detect commits, index-only changes and repeated dirty edits with
   assert.deepEqual(changes(cwd, dirty, staged), ['tracked'])
 })
 
+test('hidden tracked edits invalidate a recorded revision', (t) => {
+  const { cwd, git, write } = repository(t)
+  const base = snapshot(cwd)
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git('update-index', '--' + flag, 'tracked')
+    write('tracked', 'hidden edit')
+    assert.equal(freshness(cwd, base.revision), 'unavailable', flag)
+    git('update-index', '--no-' + flag, 'tracked')
+    write('tracked', 'initial')
+  }
+})
+
+test('the first worktree turn retains its starting revision when harness launch fails', (t) => {
+  const { cwd } = repository(t)
+  const home = mkdtempSync(join(tmpdir(), 'delegate-start-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(home, 'git'))
+  const run = spawnSync(
+    process.execPath,
+    [resolve('plugins/delegate/src/cli.mjs'), 'run', 'claude', '--mode', 'worktree', '--json', 'check'],
+    { cwd, env: { HOME: home, PATH: home }, encoding: 'utf8' }
+  )
+  assert.equal(run.status, 1, run.stderr)
+  const job = JSON.parse(run.stdout)
+  assert.match(job.error, /ENOENT/)
+  assert.deepEqual(job.baseline, snapshot(cwd).revision)
+})
+
 test('dirty baseline, unusual paths, deletions, symlinks and ignored files', (t) => {
   const { cwd, write } = repository(t)
   write('before', 'unrelated')

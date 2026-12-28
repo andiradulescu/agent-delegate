@@ -1,3 +1,4 @@
+import { constants as bufferLimits } from 'node:buffer'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { execFileSync, spawn } from 'node:child_process'
@@ -37,6 +38,14 @@ function fileDigest(file, record, buffer) {
 
 export function snapshot(cwd) {
   const root = git(cwd, 'rev-parse', '--show-toplevel').replace(/\n$/, '')
+  // Status omits edits hidden by assume-unchanged or skip-worktree. Git quotes embedded newlines.
+  const index = execFileSync('git', ['--no-optional-locks', 'ls-files', '-v', '--cached'], {
+    cwd: root,
+    maxBuffer: bufferLimits.MAX_STRING_LENGTH,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  if (/(?:^|\n)[^H]/.test(index)) throw Error('Git index contains hidden or nonstandard entries')
   const records = git(
     root,
     'status',
