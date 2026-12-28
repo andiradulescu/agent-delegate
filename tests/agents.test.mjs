@@ -96,6 +96,27 @@ test('AGY never relies on auto approval or plan mode for headless permissions', 
   }
 })
 
+test('Claude reports denied tools without leaking arguments even on a successful result', () => {
+  const state = {}
+  consume(state, {
+    type: 'result',
+    session_id: 's1',
+    subtype: 'success',
+    is_error: false,
+    result: 'done',
+    permission_denials: [
+      { tool_name: 'Read', tool_input: { file_path: 'private' } },
+      { tool_name: 'Read' },
+      { tool_name: 'Write' }
+    ]
+  })
+  assert.equal(state.session, 's1')
+  assert.equal(
+    state.error,
+    'Claude headless permission denied for Read, Write. Check for partial changes before retrying.'
+  )
+})
+
 test('AGY soft denials fail even when the CLI reports success and returns text', () => {
   for (const response of ['', 'done']) {
     const state = {}

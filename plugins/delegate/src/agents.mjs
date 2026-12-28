@@ -90,6 +90,12 @@ export function invocation(options, task) {
   return { args, input }
 }
 
+function permissionError(agent, denials, field) {
+  const tools = new Set(denials.map((item) => item?.[field] || 'unknown tool'))
+  return agent + ' headless permission denied for ' + [...tools].join(', ') +
+    '. Check for partial changes before retrying.'
+}
+
 export function consume(state, e) {
   if (e.type === 'system' && e.subtype === 'init') {
     state.session = e.session_id
@@ -109,13 +115,8 @@ export function consume(state, e) {
     state.session = r.conversation_id || state.session
     state.result = r.response
     if (r.status !== 'SUCCESS' || r.error) state.error = r.error || r.status || 'AGY failed'
-    else if (r.denied_actions?.length) {
-      const actions = new Set(r.denied_actions.map((item) => item?.action || 'unknown tool'))
-      state.error =
-        'AGY headless permission denied for ' +
-        [...actions].join(', ') +
-        '. Check for partial changes before retrying.'
-    }
+    else if (r.denied_actions?.length)
+      state.error = permissionError('AGY', r.denied_actions, 'action')
     state.done = true
   }
   if (e.type === 'result') {
@@ -133,7 +134,8 @@ export function consume(state, e) {
         state.error =
           'Claude sandbox unavailable. ' + (missing?.join(', ') || 'Check native sandbox requirements.')
       } else state.error = e.result || e.subtype || 'Claude failed'
-    }
+    } else if (e.permission_denials?.length)
+      state.error = permissionError('Claude', e.permission_denials, 'tool_name')
     state.done = true
   }
 }

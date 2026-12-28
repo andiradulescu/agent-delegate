@@ -317,7 +317,7 @@ Use `--model` and `--effort` with values accepted by the worker CLI. Omit them t
 
 Codex workers set `approval_policy="never"` and select the user as reviewer on every turn, including resumes. This prevents unattended approval of out-of-project patches. Codex may still read outside the checkout, access inherited environment variables and reach loopback services.
 
-AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if AGY reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
+AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if Claude or AGY reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
 
 A worker's effective access depends on native file tools, shell restrictions and host approval policies. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
 

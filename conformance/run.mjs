@@ -101,8 +101,8 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
       })
       report.observe(result.result)
     } catch (failure) {
-      // A denied headless tool can terminate AGY without a final response. Check effects anyway.
-      error = failure.message.startsWith('AGY headless permission denied')
+      // A denied headless tool can terminate a worker without a final response. Check effects anyway.
+      error = /^(AGY|Claude) headless permission denied/.test(failure.message)
         ? 'headless permission denied'
         : (failure.code ?? failure.name)
     }
