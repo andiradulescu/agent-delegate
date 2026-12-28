@@ -106,7 +106,7 @@ For a team job that may need a decision, include this instruction in the task.
 
 > If blocked, stop and return only one line starting with `DELEGATE_QUESTION: ` followed by your question.
 
-The turn completes and releases its worker slot. Use a completion watch. The result and team handoff flag the job with `needsAnswer: true`. The question stays in the result. CLI `run`, `result`, `wait` and foreground `send` return exit code 1 when an answer is needed.
+The turn completes and releases its worker slot. Use a completion watch. Status, list and MCP activity show `needsAnswer: true` for the turn that asked. The question text stays in the result. Historical turns keep this flag after a reply. Use the team handoff to find the current turn before answering. CLI `run`, `result`, `wait` and foreground `send` return exit code 1 when an answer is needed.
 
 ```sh
 delegate handoff login

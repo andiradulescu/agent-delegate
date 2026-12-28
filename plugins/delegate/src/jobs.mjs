@@ -124,13 +124,16 @@ export function get(id, root = current) {
 export function status(id, root = current) {
   recover()
   const row = db
-    .prepare('SELECT id,status,created,updated,options FROM jobs WHERE id=? AND root=?')
+    .prepare(
+      "SELECT id,status,created,updated,options,json_extract(output,'$.needsAnswer') AS needsAnswer FROM jobs WHERE id=? AND root=?"
+    )
     .get(id, root)
   if (!row) throw Error('Unknown job in this project')
   const { agent, mode, model, role, team } = JSON.parse(row.options)
   return {
     id,
     status: row.status,
+    needsAnswer: row.needsAnswer ? true : undefined,
     agent,
     mode,
     model,

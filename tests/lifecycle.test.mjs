@@ -326,6 +326,62 @@ test('a team question stops queued work and keeps the asking session available f
   assert.equal(asking.needsAnswer, true)
   assert.equal(asking.canResume, true)
   assert.match(cli(home, 'handoff', 'api').stdout, /needs answer/)
+  const ordinary = reserve(home, 'read-only', process.pid, Date.now(), { agent: 'agy' })
+  db.prepare("UPDATE jobs SET status='completed',output=? WHERE id=?").run(
+    JSON.stringify({ result: 'private report' }),
+    ordinary
+  )
+  const read = (...args) => {
+    const row = cli(home, ...args)
+    assert.equal(row.status, 0, row.stderr)
+    assert.doesNotMatch(row.stdout, /DELEGATE_QUESTION|private choice|private report/)
+    return row.stdout
+  }
+  const activity = (job) => {
+    const request = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_agent', arguments: { cwd: home, id: job, after: 0 } }
+    }
+    const row = spawnSync(process.execPath, [resolve('plugins/delegate/src/mcp.mjs')], {
+      cwd: home,
+      env: { HOME: home, PATH: home },
+      input: JSON.stringify(request) + '\n',
+      encoding: 'utf8',
+      timeout: 10000
+    })
+    assert.equal(row.status, 0, row.stderr)
+    assert.doesNotMatch(row.stdout, /DELEGATE_QUESTION|private choice|private report/)
+    const { result } = JSON.parse(row.stdout)
+    assert.ok(!result.isError, row.stdout)
+    return JSON.parse(result.content[0].text)
+  }
+  const listed = JSON.parse(read('list', '--json'))
+  const find = (key) => listed.find((job) => job.id === key)
+  for (const job of [JSON.parse(read('status', id, '--json')), find(id), activity(id)]) {
+    assert.equal(job.id, id)
+    assert.equal(job.needsAnswer, true)
+    assert.ok(!('result' in job))
+  }
+  for (const job of [JSON.parse(read('status', ordinary, '--json')), find(ordinary), activity(ordinary)]) {
+    assert.equal(job.id, ordinary)
+    assert.ok(!('needsAnswer' in job))
+    assert.ok(!('result' in job))
+  }
+  const askingLine = id + '  completed  agy  api  needs answer'
+  const ordinaryLine = ordinary + '  completed  agy'
+  for (const [job, line] of [
+    [id, askingLine],
+    [ordinary, ordinaryLine]
+  ]) {
+    const { latest } = JSON.parse(read('status', job, '--json'))
+    const activityLine = new Date(latest.time).toISOString() + '  completed'
+    assert.equal(read('status', job).trimEnd(), line + '  read-only\n' + activityLine)
+  }
+  const lines = read('list').split('\n')
+  assert.ok(lines.includes(askingLine))
+  assert.ok(lines.includes(ordinaryLine))
   const result = cli(home, 'result', id)
   assert.equal(result.status, 1)
   assert.match(result.stdout, /private choice/)

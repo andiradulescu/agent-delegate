@@ -47,7 +47,17 @@ function display(job) {
   if (job.available !== undefined)
     return job.agent + '  ' + (job.available ? job.version : job.error || 'unavailable')
   const label = [job.team, job.role].filter(Boolean).join('/')
-  const title = [job.id, job.status, job.agent, job.model, label, job.event].filter(Boolean).join('  ')
+  const title = [
+    job.id,
+    job.status,
+    job.agent,
+    job.model,
+    label,
+    job.event,
+    job.needsAnswer && 'needs answer'
+  ]
+    .filter(Boolean)
+    .join('  ')
   return [
     title,
     job.mode === 'worktree' ? job.cwd : null,
