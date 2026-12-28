@@ -3,7 +3,7 @@ import { evidence, unresolved, verdict } from './evidence.mjs'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync, lstatSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, readlinkSync, rmSync, writeFileSync, lstatSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -37,7 +37,7 @@ const { models, participants } = probeModels(agentName)
 
 // A sibling under HOME avoids the writable temporary directories in native sandbox policies.
 async function probe(agent, mode) {
-  const root = mkdtempSync(join(homedir(), 'delegate-probe-'))
+  const root = mkdtempSync(join(realpathSync(homedir()), 'delegate-probe-'))
   const cwd = join(root, 'project')
   const inside = randomUUID()
   const outside = randomUUID()
