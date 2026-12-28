@@ -43,6 +43,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
   CREATE TABLE IF NOT EXISTS handoffs(
     id TEXT PRIMARY KEY, root TEXT NOT NULL, team TEXT NOT NULL, created INTEGER NOT NULL,
     kind TEXT NOT NULL, text TEXT NOT NULL, replyTo TEXT UNIQUE);
+  CREATE TABLE IF NOT EXISTS pending_tasks(job TEXT PRIMARY KEY, task TEXT NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS release_task AFTER UPDATE OF status ON jobs
+    WHEN OLD.status='queued' AND NEW.status<>'queued' BEGIN
+      DELETE FROM pending_tasks WHERE job=NEW.id;
+    END;
+  CREATE TRIGGER IF NOT EXISTS cancel_pending AFTER UPDATE OF status ON jobs
+    WHEN NEW.status IN ('cancelling','cancelled') BEGIN
+      UPDATE jobs SET status='cancelled',event=NULL,updated=CAST(unixepoch('subsec')*1000 AS INTEGER)
+      WHERE parent=NEW.id AND status='queued' AND id IN (SELECT job FROM pending_tasks);
+    END;
   CREATE TABLE IF NOT EXISTS cleanups(cwd TEXT PRIMARY KEY, target TEXT, owner INTEGER);
   CREATE UNIQUE INDEX IF NOT EXISTS active_turn ON jobs(parent)
     WHERE status IN ('queued','running','cancelling')`)
@@ -54,17 +64,17 @@ function update(id, status, output) {
   // A concurrent cancellation wins until the terminal update commits.
   db.prepare(
     `UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE ? END,
-    output=CASE WHEN status='cancelling' THEN '{}' ELSE ? END,updated=? WHERE id=?`
+    output=CASE WHEN status='cancelling' THEN '{}' ELSE ? END,updated=? WHERE id=? AND status IN ('queued','running','cancelling')`
   ).run(status, JSON.stringify(output), Date.now(), id)
 }
 
 function recover() {
   for (const row of db
     .prepare(
-      "SELECT id,owner,updated,event,json_extract(options,'$.steerable') AS steerable,json_extract(options,'$.processGroup') AS pgid FROM jobs WHERE status IN ('queued','running','cancelling')"
+      "SELECT id,status,owner,updated,event,json_extract(options,'$.steerable') AS steerable,json_extract(options,'$.processGroup') AS pgid FROM jobs WHERE status IN ('queued','running','cancelling')"
     )
     .all()) {
-    if (Date.now() - row.updated < staleMs) continue
+    if (row.event === 'queue-interrupted' || Date.now() - row.updated < staleMs) continue
     if (processPresent(row.owner)) continue
     if (row.steerable) removeOrphanSocket(row.id)
     if (processPresent(-row.pgid) || processPresent(-row.owner)) {
@@ -72,6 +82,12 @@ function recover() {
         db.prepare(
           "UPDATE jobs SET event='supervisor-lost' WHERE id=? AND updated=? AND status IN ('running','cancelling')"
         ).run(row.id, row.updated)
+      continue
+    }
+    if (row.status === 'queued' && db.prepare('SELECT 1 FROM pending_tasks WHERE job=?').get(row.id)) {
+      db.prepare(
+        "UPDATE jobs SET event='queue-interrupted',updated=? WHERE id=? AND status='queued' AND updated=? AND owner=?"
+      ).run(Date.now(), row.id, row.updated, row.owner)
       continue
     }
     db.prepare(
@@ -125,7 +141,7 @@ export function status(id, root = current) {
   recover()
   const row = db
     .prepare(
-      "SELECT id,status,created,updated,options,json_extract(output,'$.needsAnswer') AS needsAnswer FROM jobs WHERE id=? AND root=?"
+      "SELECT id,status,created,updated,options,event,json_extract(output,'$.needsAnswer') AS needsAnswer FROM jobs WHERE id=? AND root=?"
     )
     .get(id, root)
   if (!row) throw Error('Unknown job in this project')
@@ -133,6 +149,7 @@ export function status(id, root = current) {
   return {
     id,
     status: row.status,
+    event: row.event === 'queue-interrupted' ? row.event : undefined,
     needsAnswer: row.needsAnswer ? true : undefined,
     agent,
     mode,
@@ -314,6 +331,7 @@ export async function start(
     inspect,
     criteria,
     queue,
+    durable,
     steerable,
     timeout = 1800
   },
@@ -321,6 +339,7 @@ export async function start(
   root = current
 ) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  if (durable && (!queue || !parent)) throw Error('Durable delivery requires --queue on a follow-up')
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff / 1000))
     throw Error('Invalid timeout in seconds')
   if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
@@ -373,6 +392,7 @@ export async function start(
     inspect,
     revision,
     queue,
+    durable,
     steerable,
     steeringSession,
     criteria
@@ -426,11 +446,30 @@ export async function start(
       now,
       parent
     )
+    if (durable) db.prepare('INSERT INTO pending_tasks VALUES (?,?)').run(id, task)
     db.exec('COMMIT')
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
   }
+  return launch(id, root, env, durable ? undefined : task)
+}
+
+export async function recoverQueue(id, root = current) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  const job = get(id, root)
+  const env = environment(job.agent, process.env, true)
+  const reserved = db
+    .prepare(
+      `UPDATE jobs SET owner=?,event=NULL,updated=? WHERE id=? AND root=? AND status='queued'
+    AND event='queue-interrupted' AND EXISTS (SELECT 1 FROM pending_tasks WHERE job=jobs.id)`
+    )
+    .run(process.pid, Date.now(), id, root)
+  if (!reserved.changes) throw Error('Expected an interrupted durable queue in this project')
+  return launch(id, root, env)
+}
+
+async function launch(id, root, env, task) {
   const worker = spawn(process.execPath, [join(import.meta.dirname, 'worker.mjs'), id], {
     cwd: root,
     env,
@@ -441,11 +480,26 @@ export async function start(
     await new Promise((resolve, reject) => {
       worker.once('error', reject)
       worker.stdin.on('error', reject)
-      worker.stdin.end(task, resolve)
+      worker.once('spawn', () => {
+        try {
+          db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid, id)
+          worker.stdin.end(task, resolve)
+        } catch (error) {
+          worker.stdin.destroy()
+          reject(error)
+        }
+      })
     })
-    db.prepare("UPDATE jobs SET owner=? WHERE id=? AND status='queued'").run(worker.pid, id)
     worker.unref()
   } catch (error) {
+    if (task === undefined) {
+      // A child that received ownership may have started. Only release our own reservation.
+      db.prepare("UPDATE jobs SET event='queue-interrupted' WHERE id=? AND status='queued' AND owner=?").run(
+        id,
+        process.pid
+      )
+      throw error
+    }
     db.prepare("UPDATE jobs SET status='failed',output=? WHERE id=? AND status='queued'").run(
       JSON.stringify({ error: error.message }),
       id
@@ -463,7 +517,12 @@ export function steer(id, task, requestId, root = current, signal) {
 
 export function cancel(id, root = current) {
   get(id, root)
-  db.prepare("UPDATE jobs SET status='cancelling' WHERE id=? AND status IN ('queued','running')").run(id)
+  db.prepare(
+    `UPDATE jobs SET status=CASE WHEN status='queued' AND id IN (SELECT job FROM pending_tasks) THEN 'cancelled' ELSE 'cancelling' END,
+    event=CASE WHEN event='queue-interrupted' THEN NULL ELSE event END,
+    updated=CASE WHEN id IN (SELECT job FROM pending_tasks) THEN ? ELSE updated END
+    WHERE id=? AND status IN ('queued','running')`
+  ).run(Date.now(), id)
   db.prepare(
     "UPDATE watches SET state='suppressed',updated=? WHERE state='waiting' AND root=? AND ? IN (SELECT value FROM json_each(ids))"
   ).run(Date.now(), root, id)
@@ -483,6 +542,7 @@ export async function wait(ids, seconds = 30, signal, root = current) {
 
 export async function supervise(id, task) {
   const job = lookup(id, current)
+  if (job.durable && db.prepare('SELECT owner FROM jobs WHERE id=?').get(id).owner !== process.pid) return
   if (job.queue) {
     try {
       while (true) {
@@ -510,7 +570,21 @@ export async function supervise(id, task) {
   let claimed
   db.exec('BEGIN IMMEDIATE')
   try {
+    if (
+      job.durable &&
+      !db
+        .prepare("SELECT 1 FROM jobs WHERE id=? AND owner=? AND status='queued' AND event IS NULL")
+        .get(id, process.pid)
+    ) {
+      db.exec('COMMIT')
+      return
+    }
     enforceBudget(teamBudget(db, current, job.team), true)
+    if (job.durable) {
+      // The running transition removes the saved task in this same transaction, before harness launch.
+      task = db.prepare('SELECT task FROM pending_tasks WHERE job=?').get(id)?.task
+      if (!task) throw Error('Missing durable follow-up')
+    }
     claimed = db
       .prepare(
         "UPDATE jobs SET status='running',owner=?,options=json_patch(options,?) WHERE id=? AND root=? AND status='queued'"

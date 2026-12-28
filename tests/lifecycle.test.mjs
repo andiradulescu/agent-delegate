@@ -200,6 +200,7 @@ test('queue reserves the writer checkout without consuming another worker slot',
   const next = JSON.parse(result.stdout)
   try {
     assert.equal(next.mode, 'workspace-write')
+    assert.equal(db.prepare('SELECT count(*) n FROM pending_tasks').get().n, 0)
     assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM jobs').all()), /private message/)
     assert.match(cli(project, 'run', 'agy', 'review').stderr, /other jobs in this checkout/)
     assert.match(cli(other, 'run', 'agy', 'review').stdout, /ENOENT/)
@@ -391,4 +392,81 @@ test('a team question stops queued work and keeps the asking session available f
   assert.equal(reply.session, 'abc')
   assert.equal(reply.team, 'api')
   assert.match(reply.error, /ENOENT/)
+})
+
+test('only an interrupted durable queue can be reclaimed, once, in its original project', async (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const id = reserve(home, 'read-only', process.pid, Date.now(), { team: 'saved', agent: 'agy' })
+  assert.match(cli(home, 'send', id, '--durable', 'test').stderr, /requires --queue/)
+  const queued = cli(home, 'send', id, '--queue', '--durable', '--json', 'private instruction')
+  assert.equal(queued.status, 0, queued.stderr)
+  const job = JSON.parse(queued.stdout)
+  const pending = () => db.prepare('SELECT task FROM pending_tasks WHERE job=?').get(job.id)?.task
+  assert.equal(pending(), 'private instruction')
+  assert.doesNotMatch(queued.stdout + cli(home, 'list', '--json').stdout, /private instruction/)
+  assert.match(cli(home, 'recover', job.id).stderr, /interrupted/)
+  const pid = db.prepare('SELECT owner FROM jobs WHERE id=?').get(job.id).owner
+  assert.ok(pid > 1 && pid !== process.pid)
+  process.kill(pid, 'SIGKILL')
+  db.prepare('UPDATE jobs SET updated=0 WHERE id=?').run(job.id)
+  const status = () => JSON.parse(cli(home, 'status', job.id, '--json').stdout)
+  for (let i = 0; i < 50 && !status().event; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(status().event, 'queue-interrupted')
+  assert.equal(pending(), 'private instruction')
+  assert.match(cli(tmpdir(), 'recover', job.id).stderr, /Unknown job/)
+  const launch = () => {
+    const child = spawn(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), 'recover', job.id], {
+      cwd: home,
+      env: { HOME: home, PATH: home }
+    })
+    let error = ''
+    child.stderr.on('data', (data) => (error += data))
+    return once(child, 'close').then(([code]) => ({ code, error }))
+  }
+  const attempts = await Promise.all([launch(), launch()])
+  assert.deepEqual(attempts.map((a) => a.code).sort(), [0, 1])
+  assert.match(attempts.find((a) => a.code).error, /interrupted/)
+  assert.equal(status().status, 'queued')
+  assert.equal(pending(), 'private instruction')
+  db.prepare("UPDATE jobs SET status='completed',options=json_set(options,'$.session','abc') WHERE id=?").run(
+    id
+  )
+  const [result] = JSON.parse(cli(home, 'wait', job.id, '--timeout', '5', '--json').stdout)
+  assert.match(result.error, /ENOENT/)
+  assert.equal(result.session, 'abc')
+  assert.equal(pending(), undefined)
+  assert.match(cli(home, 'recover', job.id).stderr, /interrupted/)
+  assert.equal(JSON.parse(cli(home, 'list', '--team', 'saved', '--json').stdout).length, 2)
+})
+
+test('cancelling a parent discards its interrupted durable follow-up', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const parent = reserve(home, 'workspace-write', process.pid, Date.now(), { agent: 'claude' })
+  const id = randomUUID()
+  const options = { agent: 'claude', mode: 'workspace-write', cwd: home, queue: true, durable: true }
+  db.prepare("INSERT INTO jobs VALUES (?,?,?,'queued',1,1,1,'queue-interrupted',NULL,?)").run(
+    id,
+    home,
+    JSON.stringify(options),
+    parent
+  )
+  db.prepare('INSERT INTO pending_tasks VALUES (?,?)').run(id, 'private')
+  assert.match(cli(home, 'run', 'agy', 'check').stderr, /other jobs/)
+  cli(home, 'cancel', parent)
+  assert.equal(JSON.parse(cli(home, 'status', id, '--json').stdout).status, 'cancelled')
+  assert.equal(db.prepare('SELECT count(*) n FROM pending_tasks').get().n, 0)
+  assert.match(cli(home, 'recover', id).stderr, /interrupted/)
+})
+
+test('a durable claim is irreversible even when the supervisor dies before recording a session', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const exited = spawnSync(process.execPath, ['-e', ''])
+  assert.equal(exited.status, 0)
+  const id = reserve(home, 'read-only', exited.pid, 0, { agent: 'agy', queue: true, durable: true })
+  db.prepare("UPDATE jobs SET status='queued' WHERE id=?").run(id)
+  db.prepare('INSERT INTO pending_tasks VALUES (?,?)').run(id, 'private')
+  db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(id)
+  assert.equal(db.prepare('SELECT count(*) n FROM pending_tasks').get().n, 0)
+  assert.match(cli(home, 'recover', id).stderr, /interrupted/)
+  assert.equal(JSON.parse(cli(home, 'status', id, '--json').stdout).status, 'failed')
 })

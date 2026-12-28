@@ -23,6 +23,8 @@ If a worker may need a decision, tell it to stop and return only one line starti
 
 Set queue to true on send_message only for a follow-up that should run regardless of the current answer. Watch the returned ID. Wait for the current result if the next step depends on evidence or approval.
 
+Use durable with queue only when local plaintext storage of the pending task is appropriate. For a queue-interrupted event, check the project, original task, login and permissions before calling recover_queue with the queued ID and original cwd. Cancel the queued job if the task is no longer needed. Never automatically resend a task after uncertain delivery.
+
 ## Decisions
 
 1. Ask two workers independently for options, evidence, tradeoffs and a recommendation. Set role to advisor. Do not bias them with each other's answers.

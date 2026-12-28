@@ -20,7 +20,8 @@ const help = `Agent Delegate · local coding agents
   delegate cleanup <id> [--apply]       Preview or remove an integrated worktree, keeping its branch
   delegate check <id>                   Check implementation evidence and integration blockers
   delegate steer <id> [--request-id ID] <task>  Correct an active steerable turn
-  delegate send <id> [--queue] <task>     Continue now or after success in background
+  delegate send <id> [--queue [--durable]] <task>  Continue now or after success
+  delegate recover <id>                  Resume an interrupted durable queue
   delegate wait <id> [id...]              Wait up to 30 seconds for results
   delegate watch <id> [id...]            Print a single completion event
   delegate cancel <id>                    Request cancellation
@@ -117,6 +118,7 @@ async function main() {
       steerable: { type: 'boolean' },
       'request-id': { type: 'string' },
       queue: { type: 'boolean' },
+      durable: { type: 'boolean' },
       apply: { type: 'boolean' },
       follow: { type: 'boolean' },
       background: { type: 'boolean' },
@@ -159,7 +161,8 @@ async function main() {
     watch: ['policy', 'subscription'],
     steer: ['request-id'],
     run: [...strings, 'steerable', 'background', 'criterion'],
-    send: ['timeout', 'background', 'queue']
+    recover: [],
+    send: ['timeout', 'background', 'queue', 'durable']
   }
   if (!Object.hasOwn(flags, action)) throw Error('Unknown command. Run delegate --help')
   for (const [key, value] of Object.entries(values)) {
@@ -190,7 +193,7 @@ async function main() {
     if (id || values.policy) throw Error('A subscription already specifies the watched jobs and policy')
   } else if (!id?.trim())
     throw Error('Expected ' + (action === 'run' ? 'agent' : 'job ID') + ' after ' + action)
-  if (['result', 'cleanup', 'check', 'cancel', 'logs', 'status'].includes(action) && rest.length)
+  if (['result', 'cleanup', 'check', 'cancel', 'logs', 'status', 'recover'].includes(action) && rest.length)
     throw Error('Expected one job ID')
   const timeout = values.timeout === undefined ? undefined : Number(values.timeout)
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1))
@@ -248,6 +251,7 @@ async function main() {
               job.inspect && 'inspect ' + job.inspect,
               job.freshness,
               job.needsAnswer && 'needs answer',
+              job.event === 'queue-interrupted' && job.event,
               job.removed ? 'removed' : job.canResume && 'resumable',
               job.mode === 'worktree' && job.cwd
             ]
@@ -308,6 +312,9 @@ async function main() {
       break
     case 'result':
       output = jobs.get(id)
+      break
+    case 'recover':
+      output = await jobs.recoverQueue(id)
       break
     case 'cancel':
       output = jobs.cancel(id)

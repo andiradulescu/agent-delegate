@@ -6,6 +6,7 @@ import { policies, parentThread } from './wake.mjs'
 import { isAbsolute, join } from 'node:path'
 import {
   start,
+  recoverQueue,
   steer,
   wait,
   get,
@@ -95,8 +96,24 @@ tool(
 tool(
   'send_message',
   'Continue the latest terminal job. Answer needsAnswer with the asking job ID and no queue. Set queue to true only for an unconditional follow-up after success. Watch the returned job ID.',
-  { cwd, id: string, task: string, timeout: seconds, queue: { type: 'boolean' } },
+  {
+    cwd,
+    id: string,
+    task: string,
+    timeout: seconds,
+    queue: { type: 'boolean' },
+    durable: {
+      type: 'boolean',
+      description: 'With queue only. Store the pending task locally in plaintext for explicit recovery.'
+    }
+  },
   ['cwd', 'id', 'task']
+)
+tool(
+  'recover_queue',
+  'Restart only a queue-interrupted durable follow-up by its queued ID after checking project and permissions.',
+  { cwd, id: string },
+  ['cwd', 'id']
 )
 tool(
   'steer_agent',
@@ -237,6 +254,9 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       break
     case 'steer_agent':
       result = await steer(a.id, a.task, a.requestId, root, signal)
+      break
+    case 'recover_queue':
+      result = await recoverQueue(a.id, root)
       break
     case 'send_message':
       result = await start(a, a.id, root)

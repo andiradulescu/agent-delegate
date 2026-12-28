@@ -160,7 +160,18 @@ delegate send JOB_ID --queue "After this turn, check the expired-session case to
 
 Set `queue` to `true` on MCP `send_message` for the same behavior. The call returns a separate job ID immediately. Wait on or watch that ID. One follow-up can wait per active worker. It inherits the session, mode, checkout and criteria after the preceding turn completes. Completion alone does not establish that checks passed. Wait for the evidence before requesting work that depends on a verdict.
 
-The next worker deadline starts when its turn starts. Cancelling the queued ID leaves the current turn running. Cancelling the current turn cancels the waiting message. A failed turn or missing session prevents launch. The waiting process keeps the message in memory. An interrupted queue cannot replay it after restart.
+The next worker deadline starts when its turn starts. Cancelling the queued ID leaves the current turn running. Cancelling the current turn cancels the waiting message. A failed turn or missing session prevents launch. By default the waiting process keeps the message in memory. Losing that process loses the instruction.
+
+### Recoverable follow-ups
+
+Use `delegate send JOB_ID --queue --durable "task"` or set both `queue` and `durable` to true on MCP `send_message` to survive loss of the waiting process. This stores the pending task **in plaintext** in `~/.agent-delegate/jobs.db`. Keep secrets out of it. Delegate deletes the row when the job leaves the queue, before launching the harness. Database journals and backups may retain copies.
+
+If the waiting process disappears, check `delegate status QUEUED_ID` or `get_agent`. Once the heartbeat is stale and the owner and process group are gone, the event becomes `queue-interrupted`. The job still reserves its slot and checkout. Review the project, permissions and current login before continuing.
+
+- Resume with `delegate recover QUEUED_ID` or MCP `recover_queue` with the original `cwd` and queued `id`. Recovery uses the same ID, mode, budget turn and predecessor. The new supervisor uses the current environment and login.
+- Discard with `delegate cancel QUEUED_ID`.
+
+Recovery is explicit. Delegate refuses replay once the job has entered the running state, even if the harness never started. Inspect the result and workspace before deciding how to proceed.
 
 ### Verification
 
@@ -207,7 +218,8 @@ Cleanup refuses locked worktrees, hidden index entries, local changes, untracked
 | `cleanup_worktree` | `delegate cleanup ID [--apply]` | Preview or remove an integrated worktree |
 | `wait_agent` | `delegate wait ID [ID...]` | Wait for all requested turns |
 | `steer_agent` | `delegate steer ID "correction"` | Correct an active steerable Codex job |
-| `send_message` | `delegate send ID [--queue] "task"` | Continue a session or queue a follow-up |
+| `send_message` | `delegate send ID [--queue [--durable]] "task"` | Continue a session or queue a follow-up |
+| `recover_queue` | `delegate recover QUEUED_ID` | Resume a durable follow-up after the waiting process was lost |
 | `watch_agent` | `delegate watch ID [ID...]` | Arm a host notification or print a one-shot terminal event |
 | `cancel_agent` | `delegate cancel ID` | Request termination of the worker group |
 
