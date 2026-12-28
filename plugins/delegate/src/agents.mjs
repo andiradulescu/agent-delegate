@@ -8,6 +8,14 @@ import { createInterface } from 'node:readline'
 
 export const agents = ['claude', 'agy', 'codex', 'opencode']
 
+export function launchMessage(agent, error) {
+  if (error.code === 'ENOENT' && error.syscall === 'spawnSync ' + agent)
+    return `${agent} CLI not found on PATH (ENOENT). Install it and verify ${agent} --version.`
+  if (error.code === 'ENOENT' && error.syscall === 'spawn ' + agent)
+    return `Could not launch ${agent} (ENOENT). Check the project directory and PATH, then run ${agent} --version.`
+  return error.message
+}
+
 export function invocation(options, task) {
   const { agent, mode = 'read-only', model, effort, session } = options
   if (!agents.includes(agent)) throw Error('Expected claude, agy, codex or opencode')

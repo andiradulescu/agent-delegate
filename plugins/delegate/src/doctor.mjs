@@ -1,6 +1,6 @@
 import { environment } from './environment.mjs'
 import { spawnSync } from 'node:child_process'
-import { agents, invocation } from './agents.mjs'
+import { agents, invocation, launchMessage } from './agents.mjs'
 
 // Bound local CLI diagnostics even if a credential helper cannot respond.
 const timeout = 5000
@@ -14,7 +14,7 @@ function installation(agent) {
     agent,
     available: result.status === 0,
     version: result.stdout?.trim(),
-    error: result.error?.message
+    error: result.error && launchMessage(agent, result.error)
   }
 }
 

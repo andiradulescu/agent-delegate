@@ -20,7 +20,7 @@ import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { setup, subscribe, dispatch, deliverPending, acknowledge } from './wake.mjs'
-import { invocation, execute, processPresent } from './agents.mjs'
+import { invocation, execute, launchMessage, processPresent } from './agents.mjs'
 
 const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
@@ -676,7 +676,7 @@ export async function supervise(id, task) {
       answer.needsAnswer = true
     update(id, 'completed', answer)
   } catch (error) {
-    update(id, 'failed', { error: error.message })
+    update(id, 'failed', { error: launchMessage(job.agent, error) })
   } finally {
     clearInterval(watcher)
     clearTimeout(deadline)

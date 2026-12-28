@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, readdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { join, relative } from 'node:path'
-import { agents } from './plugins/delegate/src/agents.mjs'
+import { agents, launchMessage } from './plugins/delegate/src/agents.mjs'
 import pkg from './package.json' with { type: 'json' }
 
 const [action, host, ...extra] = process.argv.slice(2)
@@ -145,8 +145,6 @@ function main() {
 try {
   main()
 } catch (error) {
-  if (error.code === 'ENOENT' && error.syscall === 'spawnSync ' + host)
-    console.error(`${host} CLI not found on PATH. Install it and verify ${host} --version before retrying setup.`)
-  else console.error(error.message)
+  console.error(launchMessage(host, error))
   process.exitCode = 1
 }

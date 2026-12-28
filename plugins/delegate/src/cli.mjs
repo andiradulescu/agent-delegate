@@ -45,8 +45,6 @@ the task from stdin. Add --json for structured output.
   delegate run agy "Explain the caching policy in README.md"`
 
 function display(job) {
-  if (job.available !== undefined)
-    return job.agent + '  ' + (job.available ? job.version : job.error || 'unavailable')
   const label = [job.team, job.role].filter(Boolean).join('/')
   const title = [
     job.id,
@@ -169,23 +167,33 @@ async function main() {
     if (key !== 'json' && !flags[action].includes(key)) throw Error('Unexpected --' + key + ' for ' + action)
     if (typeof value === 'string' && !value.trim()) throw Error('Empty --' + key)
   }
-  if (action === 'doctor') {
+  if (action === 'agents' || action === 'doctor') {
+    if (action === 'agents' && id !== undefined) throw Error('Unexpected argument for agents')
     const { agents } = await import('./agents.mjs')
-    const { diagnose, ready } = await import('./doctor.mjs')
+    const { catalog, diagnose, ready } = await import('./doctor.mjs')
     if (rest.length || (id !== undefined && !agents.includes(id)))
       throw Error('Expected claude, agy, codex or opencode')
-    const rows = (id ? [id] : agents).map(diagnose)
-    if (!rows.every(ready))
-      process.exitCode = 1
+    const rows = action === 'agents' ? catalog() : (id ? [id] : agents).map(diagnose)
+    if (action === 'doctor' && !rows.every(ready)) process.exitCode = 1
     if (values.json) return console.log(JSON.stringify(rows, null, 2))
     for (const row of rows) {
-      const version = row.version || row.error || 'unavailable'
+      if (!row.available) {
+        console.log(row.error || `Could not check ${row.agent}. Run ${row.agent} --version.`)
+        continue
+      }
+      const version = row.agent + '  ' + row.version
+      if (action === 'agents') {
+        console.log(version)
+        continue
+      }
       const flags = row.missingFlags?.length ? ' ' + row.missingFlags.join(' ') : ''
-      console.log(`${row.agent}  ${version}  login ${row.authentication}  worker ${row.capabilities}${flags}`)
+      console.log(`${version}  login ${row.authentication}  worker ${row.capabilities}${flags}`)
+      if (row.authentication === 'signed-out')
+        console.log('  Sign in with ' + (row.agent === 'claude' ? 'claude auth login' : row.agent + ' login'))
     }
     return
   }
-  if (['agents', 'list'].includes(action)) {
+  if (action === 'list') {
     if (id !== undefined) throw Error('Unexpected argument for ' + action)
   } else if (action === 'handoff') {
     if (!id?.trim() || rest.length) throw Error('Expected one team name')
@@ -208,11 +216,6 @@ async function main() {
   const jobs = await import('./jobs.mjs')
   let output
   switch (action) {
-    case 'agents': {
-      const { catalog } = await import('./doctor.mjs')
-      output = catalog()
-      break
-    }
     case 'list':
       output = jobs.list(values.team)
       break

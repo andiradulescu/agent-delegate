@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -48,6 +48,7 @@ test('a missing executable is reported on the right job and retained across CLI 
   const job = JSON.parse(result.stdout)
   assert.equal(job.status, 'failed')
   assert.match(job.error, /ENOENT/)
+  assert.match(job.error, /PATH.*claude --version/)
   const history = JSON.parse(run('cli', ['list', '--json', '--team', 'alpha']).stdout)
   assert.equal(history[0].role, 'advisor')
   assert.deepEqual(JSON.parse(run('cli', ['list', '--json', '--team', 'beta']).stdout), [])
@@ -222,6 +223,25 @@ test('CLI follows the lifecycle to failure and MCP resumes after the last seen e
     { after: 0, id: undefined }
   ])
     assert.equal(read(args).isError, true)
+})
+
+test('discovery works before job storage exists and explains how to check the selected CLI', (t) => {
+  const run = fixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'delegate-discovery-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const [args, status] of [
+    [['agents'], 0],
+    [['agents', '--json'], 0],
+    [['doctor', 'claude'], 1]
+  ]) {
+    const result = run('cli', args, '', { HOME: home })
+    assert.equal(result.status, status, result.stderr)
+    assert.equal(result.stderr, '')
+    assert.equal(existsSync(join(home, '.agent-delegate')), false)
+    assert.match(result.stdout, /PATH.*claude --version/)
+    if (args.includes('--json')) assert.equal(JSON.parse(result.stdout)[0].available, false)
+    if (args.includes('doctor')) assert.doesNotMatch(result.stdout, /codex|login unverified/)
+  }
 })
 
 test('doctor reports missing CLIs without claiming that authentication failed', (t) => {
