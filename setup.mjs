@@ -81,10 +81,17 @@ function main() {
     )
   checkFiles(result)
   console.log(host + ' Delegate ' + version + ' enabled. Start a fresh session to load changes.')
+  if (action === 'install') {
+    const workers = agents.filter((agent) => agent !== host)
+    console.log('Check a worker before delegating. Run one of these commands from this checkout.')
+    for (const worker of workers) console.log('  node plugins/delegate/src/cli.mjs doctor ' + worker)
+  }
 }
 try {
   main()
 } catch (error) {
-  console.error(error.message)
+  if (error.code === 'ENOENT' && error.syscall === 'spawnSync ' + host)
+    console.error(`${host} CLI not found on PATH. Install it and verify ${host} --version before retrying setup.`)
+  else console.error(error.message)
   process.exitCode = 1
 }

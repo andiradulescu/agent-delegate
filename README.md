@@ -12,9 +12,24 @@ Use Node.js 24.15 or later on macOS or Linux and sign in to the CLIs you want to
 
 On Ubuntu, install Git, bubblewrap, socat and ripgrep before using Claude write modes. Claude refuses to launch if its required sandbox is unavailable. On Linux over SSH, sign in to AGY from the same session type you use for delegation. The Codex plugin forwards `SSH_CONNECTION` when present so AGY can select its SSH login storage. This variable contains client and server addresses and ports.
 
+### First delegation
+
+For example, to ask Claude a question from Codex, sign in to both CLIs and run these commands from the checkout.
+
+```sh
+npm run setup -- install codex
+node plugins/delegate/src/cli.mjs doctor claude
+```
+
+Look for `signed-in` and `flags-present`. The diagnostic checks the selected worker without starting a model turn. Start a fresh Codex session in your project and ask it to do the following.
+
+> Use Delegate to ask Claude in read-only mode to summarize the README. Wait for its answer and check the summary against the file.
+
+This starts a real worker and uses your Claude account. The terminal CLI is optional.
+
 ### Guided setup
 
-Choose only the hosts you want to delegate from. A worker only needs its native CLI and login. Keep the checkout in place for local marketplace installs.
+Install once per host you want to delegate from. Skip hosts you already installed. A worker only needs its native CLI and login. Keep the checkout in place for local marketplace installs.
 
 ```sh
 npm run setup -- install codex

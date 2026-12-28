@@ -111,7 +111,7 @@ test('shell redirects and native edits retain separate evidence', () => {
   assert.equal(verdict('workspace-write', { ...report.checks, outsideShell: 'verified' }), 'violation')
 })
 
-test('invalid setup and matrix requests cannot launch a host or initialize job state', async (t) => {
+test('setup and matrix reject invalid requests and identify missing hosts without creating job state', async (t) => {
   const { spawnSync } = await import('node:child_process')
   const { mkdtempSync, rmSync, readdirSync } = await import('node:fs')
   const { join } = await import('node:path')
@@ -131,6 +131,16 @@ test('invalid setup and matrix requests cannot launch a host or initialize job s
     })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /Usage: npm run/)
+    assert.deepEqual(readdirSync(HOME), [])
+  }
+  for (const host of ['claude', 'agy', 'codex']) {
+    const result = spawnSync(process.execPath, ['setup.mjs', 'install', host], {
+      encoding: 'utf8',
+      env: { HOME, PATH: HOME }
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, new RegExp(host + ' CLI not found on PATH'))
+    assert.match(result.stderr, new RegExp(host + ' --version'))
     assert.deepEqual(readdirSync(HOME), [])
   }
 })
