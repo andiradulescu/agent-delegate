@@ -151,3 +151,15 @@ test('ambiguous verifier reports cannot establish a pass', async () => {
     )
   }
 })
+
+test('Claude sandbox startup failures identify missing dependencies without suggesting bypass', () => {
+  const state = {}
+  consume(state, {
+    type: 'result',
+    is_error: true,
+    subtype: 'error_during_execution',
+    errors: ['Sandbox required but unavailable: socat not installed. Set sandbox.failIfUnavailable=false']
+  })
+  assert.match(state.error, /socat/)
+  assert.doesNotMatch(state.error, /failIfUnavailable=false/)
+})

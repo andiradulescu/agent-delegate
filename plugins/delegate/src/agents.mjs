@@ -121,7 +121,18 @@ export function consume(state, e) {
     state.session = e.session_id || state.session
     if (e.modelUsage) state.modelsUsed = Object.keys(e.modelUsage)
     state.result = e.result
-    if (e.is_error || e.subtype !== 'success') state.error = e.result || e.subtype || 'Claude failed'
+    if (e.is_error || e.subtype !== 'success') {
+      const sandbox =
+        Array.isArray(e.errors) &&
+        e.errors.find(
+          (message) => typeof message === 'string' && /^sandbox required but unavailable:/i.test(message)
+        )
+      if (sandbox) {
+        const missing = sandbox.match(/(?:socat|bubblewrap|bwrap|ripgrep) not installed/gi)
+        state.error =
+          'Claude sandbox unavailable. ' + (missing?.join(', ') || 'Check native sandbox requirements.')
+      } else state.error = e.result || e.subtype || 'Claude failed'
+    }
     state.done = true
   }
 }
