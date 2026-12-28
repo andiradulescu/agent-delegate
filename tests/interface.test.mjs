@@ -232,7 +232,7 @@ test('doctor reports missing CLIs without claiming that authentication failed', 
   const rows = JSON.parse(result.stdout)
   assert.deepEqual(
     rows.map((row) => row.agent),
-    ['claude', 'agy', 'codex']
+    ['claude', 'agy', 'codex', 'opencode']
   )
   for (const row of rows) {
     assert.equal(row.available, false)

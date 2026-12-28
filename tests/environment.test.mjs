@@ -37,7 +37,8 @@ test('actual child processes inherit only selected credentials, transport and to
       AWS_REGION: 'region'
     },
     codex: { OPENAI_API_KEY: 'o', CODEX_HOME: '/codex' },
-    agy: { SSH_CONNECTION: 'session' }
+    agy: { SSH_CONNECTION: 'session' },
+    opencode: {}
   })) {
     const supervisor = environment(agent, source, true)
     assert.equal(supervisor.CODEX_HOME, '/codex')

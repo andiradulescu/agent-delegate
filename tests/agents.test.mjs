@@ -10,12 +10,10 @@ for (const agent of agents) {
     assert.equal(agent === 'agy' ? JSON.parse(input).message.content : input, task)
     const model = 'vendor/model-2045:preview'
     const run = invocation({ agent, model, effort: 'future', session: 's1' }, task)
-    assert.deepEqual(run.args.slice(run.args.indexOf('--model'), run.args.indexOf('--model') + 4), [
-      '--model',
-      model,
-      '--effort',
-      'future'
-    ])
+    const selection =
+      agent === 'opencode' ? ['--model', model + '#future'] : ['--model', model, '--effort', 'future']
+    const index = run.args.indexOf('--model')
+    assert.deepEqual(run.args.slice(index, index + selection.length), selection)
     assert.ok(run.args.includes('s1'))
     assert.throws(() => invocation({ agent, model: '-x' }, task), /Invalid/)
     assert.throws(() => invocation({ agent, session: '--last' }, task), /session/)

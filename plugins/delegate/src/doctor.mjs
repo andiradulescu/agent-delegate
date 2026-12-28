@@ -23,6 +23,8 @@ export function catalog() {
 }
 
 function authentication(agent) {
+  // OpenCode can run anonymous models and has no single login covering its providers.
+  if (agent === 'opencode') return 'provider-specific'
   if (agent === 'agy') {
     const help = probe(agent, 'login', '--help')
     if (help.status !== 0 || !(help.stdout + help.stderr).includes('--status')) return 'unverified'
@@ -54,16 +56,26 @@ export function diagnose(agent) {
   const row = { ...installation(agent), authentication: 'unverified', capabilities: 'unverified' }
   if (!row.available) return row
   row.authentication = authentication(agent)
-  const help = agent === 'codex' ? probe(agent, 'exec', '--help') : probe(agent, '--help')
+  const command = agent === 'codex' ? ['exec'] : agent === 'opencode' ? ['run'] : []
+  const help = probe(agent, ...command, '--help')
   if (help.status === 0) {
     const flags = new Set(
       ['read-only', 'workspace-write'].flatMap((mode) =>
         invocation({ agent, mode }, 'check').args.filter((a) => a.startsWith('--'))
       )
     )
+    if (agent === 'opencode') {
+      flags.add('--session')
+      flags.add('--model')
+    }
     const advertised = new Set((help.stdout + help.stderr).match(/--[a-z][a-z-]*/g))
     row.missingFlags = [...flags].filter((flag) => !advertised.has(flag))
     row.capabilities = row.missingFlags.length ? 'missing-flags' : 'flags-present'
   }
   return row
+}
+
+export function ready(row) {
+  const login = row.agent === 'opencode' ? 'provider-specific' : 'signed-in'
+  return row.authentication === login && row.capabilities === 'flags-present'
 }

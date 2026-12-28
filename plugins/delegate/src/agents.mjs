@@ -1,3 +1,4 @@
+import { openCodeArgs, withOpenCode, consumeOpenCode } from './opencode.mjs'
 import { environment } from './environment.mjs'
 import { steeringHome, steeringSession } from './steering.mjs'
 import { taskWithCriteria } from './criteria.mjs'
@@ -5,17 +6,24 @@ import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 
-export const agents = ['claude', 'agy', 'codex']
+export const agents = ['claude', 'agy', 'codex', 'opencode']
 
 export function invocation(options, task) {
   const { agent, mode = 'read-only', model, effort, session } = options
-  if (!agents.includes(agent)) throw Error('Expected claude, agy or codex')
+  if (!agents.includes(agent)) throw Error('Expected claude, agy, codex or opencode')
   if (!['read-only', 'workspace-write', 'worktree'].includes(mode)) throw Error('Invalid mode')
   if (!task?.trim()) throw Error('A task is required')
   if (session !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(session)) throw Error('Invalid session')
   const read = mode === 'read-only'
   if (options.steerable && (agent !== 'codex' || !read || session))
     throw Error('Steering requires a fresh read-only Codex job')
+  for (const [flag, value] of [
+    ['--model', model],
+    ['--effort', effort]
+  ]) {
+    if (value !== undefined && (typeof value !== 'string' || !value.trim() || value.startsWith('-')))
+      throw Error('Invalid ' + flag)
+  }
   const args = []
   let input = taskWithCriteria(task, options)
   if (agent === 'claude') {
@@ -59,6 +67,8 @@ export function invocation(options, task) {
     args.push('--settings', JSON.stringify(settings))
     if (session) args.push('--conversation', session)
     input = JSON.stringify({ event: 'user', message: { content: input } }) + '\n'
+  } else if (agent === 'opencode') {
+    args.push(...openCodeArgs(options))
   } else if (options.steerable) {
     args.push('app-server', '--stdio', '--disable', 'apps', '--disable', 'multi_agent', '--disable', 'hooks')
   } else {
@@ -76,14 +86,9 @@ export function invocation(options, task) {
   }
   // Codex can discover cached account plugins even without a user config file.
   if (agent === 'codex') args.push('--disable', 'plugins')
-  for (const [flag, value] of [
-    ['--model', model],
-    ['--effort', effort]
-  ]) {
-    if (value !== undefined) {
-      if (typeof value !== 'string' || !value.trim() || value.startsWith('-')) throw Error('Invalid ' + flag)
-      if (!options.steerable) args.push(flag, value)
-    }
+  if (agent !== 'opencode' && !options.steerable) {
+    if (model) args.push('--model', model)
+    if (effort) args.push('--effort', effort)
   }
   if (agent === 'codex' && !options.steerable) {
     if (session) args.push('resume', session)
@@ -99,6 +104,7 @@ function permissionError(agent, denials, field) {
 }
 
 export function consume(state, e) {
+  if (typeof e.sessionID === 'string') return consumeOpenCode(state, e)
   if (e.type === 'system' && e.subtype === 'init') {
     state.session = e.session_id
     if (e.model) state.modelsUsed = [e.model]
@@ -210,12 +216,15 @@ export async function execute(options, task, { signal, progress, onSpawn, active
         'otel.log_user_prompt=false'
       )
   }
-  const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
-  return runChild(child, input, { signal, progress, onSpawn, active, job: options })
+  function launch() {
+    const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
+    return runChild(child, input, { signal, progress, onSpawn, active, job: options })
+  }
+  return options.agent === 'opencode' ? withOpenCode(options, env, signal, launch) : launch()
 }
 
 export async function runChild(child, input, { signal, progress, onSpawn, active, job } = {}) {
-  const state = {}
+  const state = job?.agent === 'opencode' && job.session ? { session: job.session } : {}
   let groupExited,
     diagnostic = '',
     failure,

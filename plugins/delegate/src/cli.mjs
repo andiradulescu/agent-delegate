@@ -9,7 +9,7 @@ const help = `Agent Delegate · local coding agents
   delegate doctor [agent]                 Check installation, login and worker flags
   delegate steering-login [status]       Sign in to Codex for live corrections or check login
   delegate agents                         Check installed CLIs
-  delegate run <agent> <task>             Run claude, codex or agy
+  delegate run <agent> <task>             Run claude, codex, agy or opencode
   delegate list [--team NAME]             Show jobs in this project
   delegate handoff <team>                 Recover current turns and parent notes
     [--max-turns N] [--max-tokens N]     Set or tighten team limits
@@ -29,7 +29,7 @@ const help = `Agent Delegate · local coding agents
 Run options
   --steerable      Enable live corrections for a fresh read-only Codex job
   --model ID       Native model or alias (omit for the worker default)
-  --effort LEVEL   Passed to the harness unchanged
+  --effort LEVEL   Native effort or OpenCode model variant
   --mode MODE      read-only (default), workspace-write or worktree
   --criterion TEXT Acceptance criterion, repeat for each check
   --inspect ID     Review a completed implementation by job ID
@@ -171,11 +171,11 @@ async function main() {
   }
   if (action === 'doctor') {
     const { agents } = await import('./agents.mjs')
-    const { diagnose } = await import('./doctor.mjs')
+    const { diagnose, ready } = await import('./doctor.mjs')
     if (rest.length || (id !== undefined && !agents.includes(id)))
-      throw Error('Expected claude, agy or codex')
+      throw Error('Expected claude, agy, codex or opencode')
     const rows = (id ? [id] : agents).map(diagnose)
-    if (rows.some((row) => row.authentication !== 'signed-in' || row.capabilities !== 'flags-present'))
+    if (!rows.every(ready))
       process.exitCode = 1
     if (values.json) return console.log(JSON.stringify(rows, null, 2))
     for (const row of rows) {

@@ -58,7 +58,8 @@ const provider = {
   ],
   codex: ['CODEX_HOME', 'CODEX_API_KEY', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_CA_CERTIFICATE'],
   // AGY selects its headless login store based on SSH session metadata.
-  agy: ['SSH_CONNECTION']
+  agy: ['SSH_CONNECTION'],
+  opencode: []
 }
 
 export function environment(agent, source = process.env, supervisor = false) {

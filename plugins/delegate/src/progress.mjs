@@ -1,19 +1,26 @@
 // Only fixed categories and numeric counts cross into the progress log.
 function category(name) {
   switch (name) {
+    case 'read':
     case 'Read':
     case 'read_file':
       return 'read'
+    case 'glob':
+    case 'grep':
     case 'Glob':
     case 'Grep':
     case 'grep_search':
     case 'find_by_name':
       return 'search'
+    case 'edit':
+    case 'write':
+    case 'apply_patch':
     case 'Edit':
     case 'Write':
     case 'write_file':
     case 'file_change':
       return 'write'
+    case 'shell':
     case 'Bash':
     case 'run_command':
     case 'command_execution':
@@ -59,12 +66,16 @@ export function activity(e) {
   if (e.event === 'result') {
     for (const denied of e.result?.denied_actions ?? []) tool('permission-denied', denied.action)
   }
-  const usage =
-    e.event === 'result'
-      ? e.result?.usage
-      : ['turn.completed', 'result'].includes(e.type)
-        ? e.usage
-        : undefined
+  if (e.type === 'tool_use' && e.part?.state) {
+    const { state, tool: name } = e.part
+    tool(outcome(state.status === 'error', state.error), name)
+  }
+  let usage
+  if (e.type === 'step_finish' && e.part?.tokens) {
+    const { input, output } = e.part.tokens
+    usage = { input_tokens: input, output_tokens: output }
+  } else if (e.event === 'result') usage = e.result?.usage
+  else if (['turn.completed', 'result'].includes(e.type)) usage = e.usage
   if (usage) {
     const counts = {}
     if (Number.isSafeInteger(usage.input_tokens) && usage.input_tokens >= 0)
