@@ -25,6 +25,7 @@ import { invocation, execute, processPresent } from './agents.mjs'
 const run = promisify(execFile)
 const home = join(homedir(), '.agent-delegate')
 const current = realpathSync(process.cwd())
+const workerPath = join(import.meta.dirname, 'worker.mjs')
 const pollMs = 250
 const heartbeatMs = 5000
 const staleMs = heartbeatMs * 6
@@ -318,6 +319,12 @@ function checkCleanup({ cwd, mode }) {
   }
 }
 
+// A host can outlive the plugin directory it loaded before an upgrade.
+function requireWorker() {
+  if (!statSync(workerPath, { throwIfNoEntry: false })?.isFile())
+    throw Error('Delegate worker unavailable. Restart the host after upgrading or check the installation.')
+}
+
 // One turn defaults to 30 minutes. Node timers accept signed 32-bit milliseconds.
 export async function start(
   {
@@ -399,6 +406,7 @@ export async function start(
   }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
   invocation(options, task)
+  requireWorker()
   const env = environment(agent, process.env, true)
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -458,6 +466,7 @@ export async function start(
 export async function recoverQueue(id, root = current) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   const job = get(id, root)
+  requireWorker()
   const env = environment(job.agent, process.env, true)
   const reserved = db
     .prepare(
@@ -470,7 +479,7 @@ export async function recoverQueue(id, root = current) {
 }
 
 async function launch(id, root, env, task) {
-  const worker = spawn(process.execPath, [join(import.meta.dirname, 'worker.mjs'), id], {
+  const worker = spawn(process.execPath, [workerPath, id], {
     cwd: root,
     env,
     detached: true,

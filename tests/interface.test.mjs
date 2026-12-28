@@ -309,3 +309,26 @@ test('team handoffs survive parent changes and keep questions scoped to a projec
   assert.equal(run('cli', ['handoff', 'blue', '--note', 'hidden'], '', { DELEGATE_CHILD: '1' }).status, 1)
   assert.doesNotMatch(run('cli', ['list', '--json']).stdout, /Keep the original file|Which format/)
 })
+
+test('a missing plugin worker refuses launch before spending a team turn', async (t) => {
+  const { cpSync } = await import('node:fs')
+  const home = mkdtempSync(join(tmpdir(), 'delegate-upgrade-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const src = join(home, 'src')
+  cpSync(resolve('plugins/delegate/src'), src, {
+    recursive: true,
+    filter: (file) => !file.endsWith('/worker.mjs')
+  })
+  const cli = (...args) =>
+    spawnSync(process.execPath, [join(src, 'cli.mjs'), ...args], {
+      env: { HOME: home, PATH: home },
+      cwd: home,
+      encoding: 'utf8',
+      timeout: 10000
+    })
+  assert.equal(cli('handoff', 'upgrade', '--max-turns', '1').status, 0)
+  const result = cli('run', 'agy', '--background', '--team', 'upgrade', 'review')
+  assert.match(result.stderr, /restart/i)
+  assert.equal(result.status, 1)
+  assert.equal(JSON.parse(cli('handoff', 'upgrade', '--json').stdout).budget.turns, 0)
+})
