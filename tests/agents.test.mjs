@@ -70,6 +70,13 @@ test('session identifiers arrive before completion and commentary is never a fin
   assert.equal(agy.error, 'AGY failed')
 })
 
+test('Codex workers disable cached plugins for steering, execution and follow-ups', () => {
+  for (const options of [{ steerable: true }, {}, { session: 's1', steeringSession: true }]) {
+    const { args } = invocation({ agent: 'codex', ...options }, 'check')
+    assert.ok(args.some((arg, i) => arg === '--disable' && args[i + 1] === 'plugins'))
+  }
+})
+
 test('Codex workers retain sandbox restrictions without unattended approval escalation', () => {
   for (const mode of ['read-only', 'workspace-write', 'worktree']) {
     for (const session of [undefined, 's1']) {

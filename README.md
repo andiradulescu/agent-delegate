@@ -337,7 +337,7 @@ A worker's effective access depends on native file tools, shell restrictions and
 
 Worktrees and branches remain for inspection. Delegate never merges or cleans up automatically.
 
-Workers use Claude print mode, Codex exec or app-server, or AGY stream JSON. Codex workers skip user config to avoid inheriting integrations and settings. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
+Workers use Claude print mode, Codex exec or app-server, or AGY stream JSON. Codex workers disable plugin discovery. Exec skips user config and steering requires a dedicated home without a config file. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
 
 ### Worker environment
 

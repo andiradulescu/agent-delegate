@@ -74,6 +74,8 @@ export function invocation(options, task) {
       read ? 'read-only' : 'workspace-write'
     )
   }
+  // Codex can discover cached account plugins even without a user config file.
+  if (agent === 'codex') args.push('--disable', 'plugins')
   for (const [flag, value] of [
     ['--model', model],
     ['--effort', effort]
