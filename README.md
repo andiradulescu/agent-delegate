@@ -6,6 +6,16 @@ Ask Claude Code, Codex or Antigravity to work with the other two. Start in one h
 
 > Have Codex implement the fix in a worktree. Ask Claude to verify the acceptance criteria and AGY to review the diff. Return failures to Codex and show me the final evidence.
 
+## Choosing a starting point
+
+| Goal | Start here |
+| --- | --- |
+| Ask a second agent for an opinion | [First delegation](#first-delegation) |
+| Compare proposals and challenge assumptions | [Two rounds of independent advice](#two-rounds-of-independent-advice) |
+| Implement and verify a change | [Working with a team](#working-with-a-team) and [Rechecking a fix](#rechecking-a-fix) |
+| Continue a task in a different harness | [Continuing from another parent](#continuing-from-another-parent) |
+| Diagnose an installation | [Troubleshooting](#troubleshooting) |
+
 ## Install
 
 Use Node.js 24.15 or later on macOS or Linux and sign in to the CLIs you want to use. The plugin has no npm dependencies. Run these commands from the repository root for each host you use.
@@ -94,8 +104,10 @@ delegate list --team login
 delegate wait JOB_ID
 delegate run claude --inspect JOB_ID --role verifier "Check the login behavior against the spec"
 delegate run agy --inspect JOB_ID --role reviewer "Review the changed files for regressions"
-delegate send JOB_ID "Address the verifier's finding about expired sessions"
+delegate check JOB_ID
 ```
+
+If verification fails, run `delegate send JOB_ID "Address the verifier's finding about expired sessions"`. Repeat both inspections and `delegate check` with the returned developer ID. A worktree needs a commit before the integration check can pass. Review the diff before authorizing a commit.
 
 Each follow-up gets a new job ID and reuses the native session. Continue from the latest turn. A cancelled or failed turn can be retried if the harness supplied a usable session ID. Check the files first. A worker may have written changes before it stopped.
 
@@ -262,6 +274,8 @@ Run `delegate doctor` for all three workers or `delegate doctor claude` for one.
 | --- | --- |
 | Delegate tools are missing | Run `npm run setup -- check HOST` with the parent CLI name. Restart the host and review workspace trust for the project. |
 | A worker is signed in but cannot start | Check `delegate result ID` for the native error. Confirm model access and quota with that CLI. |
+| A worker reports a denied tool | Inspect partial changes. Confirm that the task fits the worker mode and that the target belongs to its checkout. |
+| Verification is unavailable | Read `revisionError` on the developer job. Check Git status and look for lowercase or `S` tags in `git ls-files -v`. Use a full checkout for verification. |
 | A correction cannot connect | Check for `steering-ready` in the logs and confirm that the original job is still running. Steering uses a separate login. |
 | No parent notification arrives | Use `delegate wait ID` and check the host requirements under [Waking a parent](#waking-a-parent). |
 | The host reports the right version but files differ | Check the marketplace path, upgrade that host from the intended checkout and start a fresh session. |
