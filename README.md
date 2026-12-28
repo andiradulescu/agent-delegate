@@ -8,7 +8,9 @@ Ask Claude Code, Codex or Antigravity to work with the other two. Start in one h
 
 ## Install
 
-Use Node.js 24.15 or later on macOS and sign in to the CLIs you want to use. The plugin has no npm dependencies. Run these commands from the repository root for each host you use.
+Use Node.js 24.15 or later on macOS or Linux and sign in to the CLIs you want to use. The plugin has no npm dependencies. Run these commands from the repository root for each host you use.
+
+On Ubuntu, install Git, bubblewrap, socat and ripgrep before using Claude write modes. Claude refuses to launch if its required sandbox is unavailable. On Linux over SSH, sign in to AGY from the same session type you use for delegation. The Codex plugin forwards `SSH_CONNECTION` when present so AGY can select its SSH login storage. This variable contains client and server addresses and ports.
 
 ### Guided setup
 

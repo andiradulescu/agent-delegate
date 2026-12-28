@@ -2,6 +2,7 @@
   "mcpServers": {
     "delegate": {
       "command": "node",
+      "env_vars": ["SSH_CONNECTION"],
       "args": [
         "src/mcp.mjs"
       ],

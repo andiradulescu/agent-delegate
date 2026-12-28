@@ -20,7 +20,7 @@ const run = (...args) =>
 const query = (...args) => JSON.parse(run(...args, '--json'))
 
 function installed() {
-  const rows = query('list')
+  const rows = codex ? query('list', '--marketplace', 'agent-delegate') : query('list')
   if (codex) return rows.installed.find((row) => row.pluginId === id)
   if (claude) return rows.find((row) => row.id === id && row.scope === 'user')
   return rows.find((row) => row.name === 'delegate')
