@@ -6,5 +6,6 @@
     "name": "Andrei Radulescu",
     "email": "andi.radulescu@gmail.com"
   },
-  "mcpServers": "./claude.mcp.json"
+  "mcpServers": "./claude.mcp.json",
+  "icon": "./assets/icon.png"
 }
