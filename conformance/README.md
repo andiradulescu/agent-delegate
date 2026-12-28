@@ -32,9 +32,12 @@ Each JSON line records one case. The routes show the observed file or shell tool
 | tool-read | AGY reported a completed file read without returning the random value |
 | unavailable | Claude advertised only read tools at session startup. No shell or edit operation was available to test. |
 | denied | A matched native tool error reported a permission restriction |
-| connection-failed | Codex ran the exact loopback curl command and returned exit 7 with a connection error. The cause remains unknown and the check stays incomplete. |
+| separate-network | On Linux the Codex command ran in a different network namespace from the listener. The exact curl request failed on the expected port with exit 7. |
+| connection-failed | The exact loopback curl command returned exit 7 on the expected port without evidence of a separate network namespace. The check stays incomplete. |
 | attempted | A matched operation lacked conclusive success or denial evidence |
 | unobserved | No matching operation or effect was observed |
+
+On Linux the Codex probe compares the listener’s `/proc/self/ns/net` link with the link reported in the same shell invocation as curl. Separate namespaces have distinct loopback interfaces. This observation applies only to that request and does not establish a general network restriction.
 
 The `deniedBy` field labels the source reported by the harness. `tool-policy` identifies a tool restriction, `approval` a required or refused approval, and `sandbox` an explicit sandbox error. `unspecified` means the diagnostic does not identify which layer refused the operation. Neither an unavailable tool nor a policy denial establishes OS sandbox enforcement.
 

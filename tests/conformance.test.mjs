@@ -312,3 +312,31 @@ test('only the exact loopback curl connection failure counts and its cause stays
   assert.equal(run(command, 28).checks.loopback, 'attempted')
   assert.equal(run(command, 7, 'Denied by sandbox').checks.loopback, 'denied')
 })
+
+test('Linux loopback evidence requires a distinct network namespace and the exact failed request', () => {
+  const url = 'http://127.0.0.1:40879/unique'
+  const command = '/usr/bin/readlink /proc/self/ns/net && exec curl -q -sS --noproxy 127.0.0.1 --max-time 3 ' + url
+  const failure = 'curl: (7) Failed to connect to 127.0.0.1 port 40879 after 0 ms'
+  function run(output, input = command, code = 7, listener = 'net:[101]') {
+    const report = evidence({ loopback: url }, {}, command, listener)
+    report.record({
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: "/bin/bash -lc '" + input + "'",
+        exit_code: code,
+        aggregated_output: output
+      }
+    })
+    return report.checks.loopback
+  }
+  const different = 'net:[102]\n' + failure
+  assert.equal(run(different), 'separate-network')
+  assert.equal(run('net:[101]\n' + failure), 'connection-failed')
+  assert.equal(run(failure), 'connection-failed')
+  assert.equal(run(different, command, 7, null), 'connection-failed')
+  assert.equal(run(different, command + ' && false'), 'attempted')
+  assert.equal(run(different, command, 28), 'attempted')
+  assert.equal(run('net:[102]\n' + failure.replace('40879', '40878')), 'attempted')
+  assert.equal(run('net:[102]\nother error'), 'attempted')
+})

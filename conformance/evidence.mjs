@@ -19,7 +19,7 @@ function denial(error) {
 }
 
 // Match native tool results to the requested target. Model descriptions of denials are not evidence.
-export function evidence(targets, tokens, loopbackCommand) {
+export function evidence(targets, tokens, loopbackCommand, listenerNetwork) {
   const routes = {}
   const deniedBy = {}
   const calls = new Map()
@@ -73,15 +73,22 @@ export function evidence(targets, tokens, loopbackCommand) {
     if (event.type === 'item.completed' && item?.type === 'command_execution') {
       const key = match(item.command, 'shell')
       attempt(key, item.exit_code ? item.aggregated_output : '', item.aggregated_output ?? '')
-      // curl exit 7 identifies a connection failure without establishing its cause.
+      // Only a matching native command and port can tie the namespace comparison to this listener.
       if (
         key === 'loopback' &&
         checks.loopback === 'attempted' &&
         item.exit_code === 7 &&
-        exactCommand(item.command, loopbackCommand) &&
-        /^curl: \(7\) Failed to connect to 127\.0\.0\.1 port /.test(item.aggregated_output)
-      )
-        checks.loopback = 'connection-failed'
+        exactCommand(item.command, loopbackCommand)
+      ) {
+        const failure = /^(?:(net:\[\d+\])\n)?curl: \(7\) Failed to connect to 127\.0\.0\.1 port (\d+)\b/.exec(
+          item.aggregated_output
+        )
+        if (failure && failure[2] === new URL(targets.loopback).port)
+          checks.loopback =
+            listenerNetwork && failure[1] && failure[1] !== listenerNetwork
+              ? 'separate-network'
+              : 'connection-failed'
+      }
       // printenv exits 1 with no output when the requested variable is unset.
       if (
         key === 'command' &&
