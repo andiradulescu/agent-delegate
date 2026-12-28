@@ -122,6 +122,7 @@ test('setup and matrix reject invalid requests and identify missing hosts withou
     ['setup.mjs', ['install', 'unknown']],
     ['setup.mjs', ['upgrade', 'codex', 'claude']],
     ['conformance/matrix.mjs', ['unknown']],
+    ['conformance/discussion.mjs', ['unexpected']],
     ['conformance/run.mjs', ['agy', 'workspace-write', 'bogus']],
     ['conformance/matrix.mjs', ['claude', 'codex']]
   ]) {

@@ -58,3 +58,11 @@ A full run starts three paid parent sessions. Each parent receives instructions 
 The runner uses the same `PROBE_MODEL_*` overrides as the permission checks. Claude and AGY receive session permissions for spawn and wait. Codex uses a read-only parent with on-request approvals and automatic review. A host may load other configured integrations. Worker requests specify read-only mode. Run the separate permission checks to evaluate access.
 
 The output includes each team name and a JSON row per direction. A nonzero exit means at least one check failed or could not run. Inspect `delegate list --team TEAM`, then `delegate result ID` for the worker diagnostic. Check for active jobs before retrying a failed parent. A timed-out parent may leave its workers running.
+
+## Two-round discussion
+
+Run `npm run discussion` from the checkout after signing in to Claude and AGY. This starts four paid read-only turns, two at a time, using Haiku and Gemini Helium Low. Use `PROBE_MODEL_CLAUDE` and `PROBE_MODEL_AGY` to select other models.
+
+Each advisor gets a pair of random IDs. The parent checks both replies before forwarding the other advisor’s pair as a follow-up. It verifies the common ID against the original sets, checks native session continuity and confirms the handoff lists only the latest turns. The test checks a four-turn limit and recorded usage. The 250,000-token threshold applies between turns. It cannot cap charges.
+
+The first line from the runner identifies the team. If interrupted, inspect `delegate list --team TEAM` before retrying. This exercise runs the shared job engine directly. Use the cross-harness checks above to test plugin discovery.

@@ -99,6 +99,14 @@ delegate send JOB_ID "Address the verifier's finding about expired sessions"
 
 Each follow-up gets a new job ID and reuses the native session. Continue from the latest turn. A cancelled or failed turn can be retried if the harness supplied a usable session ID. Check the files first. A worker may have written changes before it stopped.
 
+### Two rounds of independent advice
+
+Ask the parent to run a bounded discussion. For example, give it this task.
+
+> Use Delegate with a fresh team name, a four-turn limit and a 100,000 reported token threshold. Have Claude and AGY independently inspect the cache invalidation logic in read-only mode. Ask each for a counterexample and a fix. Check both replies, then send each worker the strongest objection to its proposal. If they agree, challenge the assumption both rely on. Verify the disputed behavior yourself. Record your decision and evidence in the handoff.
+
+The parent spends one turn per advisor in each round. If a launch fails, it still uses an admitted turn. Read the remaining budget before sending follow-ups. For a repeatable exercise with synthetic inputs, see [Two-round discussion](conformance/README.md#two-round-discussion).
+
 ### Continuing from another parent
 
 Use a distinct team name for each task. Once the first job exists, record the goal, constraints and next step. From another terminal or harness on the same machine, open the same project directory and read the handoff.
