@@ -134,7 +134,7 @@ test('setup and matrix reject invalid requests and identify missing hosts withou
     assert.match(result.stderr, /Usage: npm run/)
     assert.deepEqual(readdirSync(HOME), [])
   }
-  for (const host of ['claude', 'agy', 'codex']) {
+  for (const host of ['claude', 'agy', 'codex', 'opencode']) {
     const result = spawnSync(process.execPath, ['setup.mjs', 'install', host], {
       encoding: 'utf8',
       env: { HOME, PATH: HOME }

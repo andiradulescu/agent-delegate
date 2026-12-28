@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, realpathSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, readdirSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { join, relative } from 'node:path'
 import { agents } from './plugins/delegate/src/agents.mjs'
 import pkg from './package.json' with { type: 'json' }
@@ -7,7 +8,7 @@ import pkg from './package.json' with { type: 'json' }
 const [action, host, ...extra] = process.argv.slice(2)
 function validate() {
   if (!['install', 'upgrade', 'check'].includes(action) || !agents.includes(host) || extra.length)
-    throw Error('Usage: npm run setup -- install|upgrade|check claude|agy|codex')
+    throw Error('Usage: npm run setup -- install|upgrade|check claude|agy|codex|opencode')
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
 }
 const root = realpathSync(import.meta.dirname)
@@ -53,8 +54,62 @@ function checkFiles(result) {
   }
 }
 
+// OpenCode runs MCP directly from the checkout. Its native editor preserves JSONC and other servers.
+function setupOpenCode() {
+  const command = ['node', join(plugin, 'src/mcp.mjs')]
+  const invoke = (...args) =>
+    execFileSync(host, args, {
+      encoding: 'utf8',
+      env: { ...process.env, OPENCODE_CONFIG_PROJECT_DISABLE: 'true' },
+      stdio: ['ignore', 'pipe', 'inherit']
+    })
+  const directory = invoke('debug', 'paths', 'config').trim()
+  const paths = [directory, join(directory, '.opencode')].flatMap((base) =>
+    ['opencode.json', 'opencode.jsonc'].map((name) => join(base, name))
+  )
+  if (process.env.OPENCODE_CONFIG_DIR && process.env.OPENCODE_CONFIG_DIR !== directory)
+    throw Error('OpenCode configuration directory differs from the native global install location.')
+  function configured() {
+    const output = invoke('--standalone', 'debug', 'config')
+    let sources
+    try {
+      sources = JSON.parse(output)
+    } catch (error) {
+      // Config documents may contain credentials. Do not include parse excerpts in diagnostics.
+      throw Error('Cannot read OpenCode configuration. Check your CLI version.', { cause: error })
+    }
+    if (!Array.isArray(sources)) throw Error('Expected OpenCode configuration documents')
+    // The native editor can rewrite malformed JSONC that debug config silently skipped.
+    const target = paths.find(existsSync)
+    if (target && !sources.some((source) => source.type === 'document' && source.path === target))
+      throw Error('OpenCode did not load ' + target + '. Check the file before installing.')
+    const matches = sources.filter((source) => source.info?.mcp?.servers?.delegate)
+    if (!matches.length) return false
+    const { path, info } = matches[0]
+    const server = info.mcp.servers.delegate
+    if (
+      matches.length !== 1 ||
+      !paths.includes(path) ||
+      server.type !== 'local' ||
+      !isDeepStrictEqual(server.command, command)
+    )
+      throw Error('OpenCode already has a different delegate server. Review its configuration.')
+    if (server.disabled) throw Error('Delegate is disabled in OpenCode.')
+    return true
+  }
+  if (configured()) {
+    if (action === 'install') throw Error('Already installed. Use check or upgrade.')
+  } else {
+    if (action !== 'install') throw Error('Missing Delegate server. Use install.')
+    invoke('mcp', 'add', 'delegate', '--global', '--', ...command)
+    if (!configured()) throw Error('OpenCode did not register the Delegate server.')
+  }
+  console.log('OpenCode Delegate ' + pkg.version + ' configured from ' + root + '. Restart OpenCode to reload.')
+}
+
 function main() {
   validate()
+  if (host === 'opencode') return setupOpenCode()
   const before = installed()
   if (action === 'install' && before) throw Error('Already installed. Use check or upgrade.')
   if (action !== 'install' && !before) throw Error('Missing Delegate plugin. Use install.')
