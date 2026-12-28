@@ -2,7 +2,7 @@ import { createServer, createConnection } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, lstatSync, unlinkSync } from 'node:fs'
+import { mkdirSync, lstatSync, unlinkSync } from 'node:fs'
 
 const home = join(homedir(), '.agent-delegate')
 const uncertain = 'Delivery unknown. Check the job before sending anything else.'
@@ -23,8 +23,17 @@ export function removeOrphanSocket(id) {
 
 export function steeringHome() {
   const dir = join(home, 'codex')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  if (existsSync(join(dir, 'config.toml'))) throw Error('Steering requires a config-free Delegate Codex home')
+  for (const path of [home, dir]) {
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const info = lstatSync(path)
+    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077))
+      throw Error('Steering requires a private directory owned by you (mode 700): ' + path)
+  }
+  if (lstatSync(join(dir, 'config.toml'), { throwIfNoEntry: false }))
+    throw Error('Steering requires a config-free Delegate Codex home')
+  const auth = lstatSync(join(dir, 'auth.json'), { throwIfNoEntry: false })
+  if (auth && (!auth.isFile() || auth.nlink !== 1 || auth.uid !== process.getuid()))
+    throw Error('Steering requires a dedicated auth.json owned by you without links')
   return dir
 }
 
@@ -112,7 +121,7 @@ export function steeringSession(job, input, stdin, emit, stop, active) {
       write({ method: 'initialized' })
       call('account/read', {}, ({ account, requiresOpenaiAuth }) => {
         if (requiresOpenaiAuth && !account)
-          throw Error('Sign in for steering with CODEX_HOME="$HOME/.agent-delegate/codex" codex login')
+          throw Error('Sign in for steering with delegate steering-login')
         startThread()
       })
     })

@@ -7,6 +7,7 @@ const help = `Agent Delegate · local coding agents
 
   delegate --version                      Print the Delegate version
   delegate doctor [agent]                 Check installation, login and worker flags
+  delegate steering-login [status]       Sign in to Codex for live corrections or check login
   delegate agents                         Check installed CLIs
   delegate run <agent> <task>             Run claude, codex or agy
   delegate list [--team NAME]             Show jobs in this project
@@ -114,6 +115,24 @@ async function main() {
     allowPositionals: true
   })
   if (!action || values.help || action === 'help') return console.log(help)
+  if (action === 'steering-login') {
+    if (Object.keys(values).length || rest.length || (id !== undefined && id !== 'status'))
+      throw Error('Usage: delegate steering-login [status]')
+    if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+    const { steeringHome } = await import('./steering.mjs')
+    const { environment } = await import('./environment.mjs')
+    const { spawnSync } = await import('node:child_process')
+    const cwd = steeringHome()
+    const result = spawnSync('codex', id ? ['login', 'status'] : ['login'], {
+      cwd,
+      env: { ...environment('codex'), CODEX_HOME: cwd },
+      stdio: 'inherit'
+    })
+    if (result.error) throw result.error
+    if (result.signal) throw Error('Codex login terminated by ' + result.signal)
+    process.exitCode = result.status
+    return
+  }
   const flags = {
     agents: [],
     doctor: [],

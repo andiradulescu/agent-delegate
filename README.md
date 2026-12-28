@@ -117,11 +117,11 @@ Delegate adds the input and output token counts reported in worker progress. Har
 
 ### Live corrections for Codex
 
-The experimental `--steerable` option starts a fresh read-only Codex worker. Sign in once in a dedicated Codex home. Keep this directory free of `config.toml`. Ordinary jobs still use your regular login.
+The experimental `--steerable` option starts a fresh read-only Codex worker. Sign in once in a dedicated Codex home. Delegate runs native Codex login inside `~/.agent-delegate/codex`. Keep that directory and its parent private (mode 700). Leave out `config.toml` and do not link your regular credentials. Ordinary jobs still use your regular login.
 
 ```sh
-mkdir -p -m 700 "$HOME/.agent-delegate/codex"
-CODEX_HOME="$HOME/.agent-delegate/codex" codex login
+delegate steering-login
+delegate steering-login status
 delegate run codex --background --steerable "Review session handling"
 delegate logs JOB_ID
 delegate steer JOB_ID --request-id focus-1 "Focus on refresh token expiry"
