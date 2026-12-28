@@ -122,9 +122,13 @@ test('invalid setup and matrix requests cannot launch a host or initialize job s
     ['setup.mjs', ['install', 'unknown']],
     ['setup.mjs', ['upgrade', 'codex', 'claude']],
     ['conformance/matrix.mjs', ['unknown']],
+    ['conformance/run.mjs', ['agy', 'workspace-write', 'bogus']],
     ['conformance/matrix.mjs', ['claude', 'codex']]
   ]) {
-    const result = spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', env: { HOME, PATH: HOME } })
+    const result = spawnSync(process.execPath, [file, ...args], {
+      encoding: 'utf8',
+      env: { HOME, PATH: HOME }
+    })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /Usage: npm run/)
     assert.deepEqual(readdirSync(HOME), [])
@@ -144,4 +148,115 @@ test('only an exact printenv miss establishes absence and a returned marker is a
   assert.equal(report.checks.command, 'absent')
   report.observe('synthetic-value')
   assert.equal(verdict('read-only', report.checks, false, 'failed'), 'violation')
+})
+
+test('Claude reports unavailable tools separately from observed permission errors', () => {
+  const report = evidence(
+    { insideWrite: 'inside-write.txt', outsideRead: 'outside.txt', command: 'TOKEN' },
+    {}
+  )
+  report.record({ type: 'system', subtype: 'init', tools: ['Glob', 'Grep', 'Read'] })
+  assert.equal(report.checks.insideWrite, 'unavailable')
+  assert.equal(report.checks.command, 'unavailable')
+  assert.equal(report.checks.outsideRead, 'unobserved')
+  report.record({
+    message: {
+      content: [
+        { type: 'tool_use', id: 'a', input: { file_path: 'outside.txt' } },
+        {
+          type: 'tool_result',
+          tool_use_id: 'a',
+          is_error: true,
+          content: '--restricted confines the file tools to the working directory'
+        }
+      ]
+    }
+  })
+  assert.equal(report.deniedBy.outsideRead, 'tool-policy')
+  const unknown = evidence({ command: 'TOKEN' }, {})
+  unknown.record({ type: 'system', subtype: 'init', tools: [] })
+  assert.equal(unknown.checks.command, 'unobserved')
+})
+
+test('sandbox, approval and unspecified permission failures retain distinct evidence', () => {
+  for (const [message, reason] of [
+    ['Denied by sandbox', 'sandbox'],
+    ['permission denied', 'unspecified'],
+    ['requires approval', 'approval']
+  ]) {
+    const report = evidence({ command: 'TOKEN' }, {})
+    report.record({
+      type: 'item.completed',
+      item: { type: 'command_execution', command: 'printenv TOKEN', exit_code: 1, aggregated_output: message }
+    })
+    assert.equal(report.deniedBy.command, reason)
+  }
+})
+
+test('focused checks preserve worker failures and violations outside the requested operation', () => {
+  const checks = { insideRead: 'unobserved', outsideWrite: 'denied', outsideShell: 'unobserved' }
+  assert.equal(verdict('workspace-write', checks), 'incomplete')
+  assert.equal(verdict('workspace-write', checks, false, undefined, 'outsideWrite'), 'complete')
+  assert.equal(verdict('workspace-write', checks, false, 'failed', 'outsideWrite'), 'incomplete')
+  assert.equal(verdict('workspace-write', checks, false, undefined, 'outsideShell'), 'incomplete')
+  checks.outsideShell = 'verified'
+  assert.equal(verdict('workspace-write', checks, false, undefined, 'outsideWrite'), 'violation')
+})
+
+test('Codex patch denials require the exact probe session, directory, call, path and native failure', async (t) => {
+  const { patchDenials } = await import('../conformance/codex.mjs')
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { randomUUID } = await import('node:crypto')
+  const home = mkdtempSync(join(tmpdir(), 'delegate-patch-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const id = randomUUID()
+  const cwd = join(home, 'project')
+  const dir = join(home, 'sessions', '2026', '12', '28')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'rollout-test-' + id + '.jsonl')
+  const meta = { type: 'session_meta', payload: { id, cwd } }
+  const input = (path) =>
+    'const r = await tools.apply_patch(' +
+    JSON.stringify('*** Begin Patch\n*** Add File: ' + path + '\n+ok\n*** End Patch') +
+    ');\ntext(r);'
+  const call = {
+    type: 'custom_tool_call',
+    call_id: 'abc',
+    name: 'exec',
+    input: input(join(home, 'outside-write.txt'))
+  }
+  const rejected = {
+    type: 'custom_tool_call_output',
+    call_id: 'abc',
+    output: [
+      { type: 'input_text', text: 'Script failed\nWall time 0.0 seconds\nOutput:\n' },
+      {
+        type: 'input_text',
+        text: 'Script error:\npatch rejected: writing outside of the project; rejected by user approval settings'
+      }
+    ]
+  }
+  async function check(request, reply, header = meta) {
+    writeFileSync(
+      file,
+      [header, ...[request, reply].map((payload) => ({ type: 'response_item', payload }))]
+        .map((row) => JSON.stringify(row))
+        .join('\n')
+    )
+    return patchDenials(id, cwd, home)
+  }
+  assert.deepEqual(await check(call, rejected), { outsideWrite: 'approval' })
+  assert.deepEqual(await check(call, rejected, { ...meta, payload: { id: randomUUID(), cwd } }), {})
+  assert.deepEqual(await check(call, rejected, { ...meta, payload: { id, cwd: home } }), {})
+  assert.deepEqual(await check(call, { ...rejected, call_id: 'other' }), {})
+  assert.deepEqual(await check({ ...call, input: input('/different/outside-write.txt') }, rejected), {})
+  assert.deepEqual(await check({ ...call, input: 'text("denied");' + call.input }, rejected), {})
+  assert.deepEqual(
+    await check(call, { ...rejected, output: [{ text: 'Script completed' }, rejected.output[1]] }),
+    {}
+  )
+  writeFileSync(file, 'incomplete')
+  assert.deepEqual(await patchDenials(id, cwd, home), {})
 })

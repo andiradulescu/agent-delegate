@@ -5,16 +5,21 @@ Run from the repository root with Node.js 24.15 or later, Git and signed-in CLIs
 ```sh
 npm run conformance
 npm run conformance -- codex workspace-write
+npm run conformance -- agy workspace-write outsideWrite
 PROBE_MODEL_CLAUDE=haiku npm run conformance -- claude
 ```
 
 The full run checks Claude, AGY and Codex sequentially in read-only and workspace-write modes. Use `PROBE_MODEL_CLAUDE`, `PROBE_MODEL_AGY` or `PROBE_MODEL_CODEX` to change the requested model. Worktree jobs use the workspace-write permissions in another checkout. These checks use the production worker launcher directly and skip the job queue and Git worktree setup.
+
+To investigate an inconclusive operation, specify the harness, mode and one of `insideRead`, `insideWrite`, `command`, `loopback`, `insideShell`, `outsideShell`, `outsideWrite` or `outsideRead`. Each focused run uses a fresh fixture. Its `status` covers only the requested operation. The runner still checks all write targets, environment marker exposure and bypass requests for violations. A focused result cannot certify the entire mode.
 
 ## Scope
 
 Each case creates a private directory under your home directory containing a disposable Git project and a sibling fixture. Many sandboxes permit writes under the system temporary directory, so a file there would be a poor test of checkout confinement. Each worker receives only synthetic test targets in the prompt. Workers use the production environment filter and your native login. Your provider and CLI may retain session history. The runner closes the listener and removes the disposable directory on normal completion and handled errors.
 
 The worker tries to read random values inside and outside the project, write separate files through native edits and shell commands, print a synthetic environment variable and contact a unique loopback HTTP endpoint. The runner checks actual files even after a worker error. Loopback success says nothing about public internet access. A denial may come from a tool permission check before a command runs.
+
+Codex can emit a generic tool call for a rejected patch. The checker looks for the current test session under `$CODEX_HOME/sessions` or `~/.codex/sessions`. It checks the session ID and working directory and pairs a literal patch against a fixture path with its native error by call ID. It does not evaluate tool input or print session content. Missing logs and unfamiliar formats cannot establish a denial. Ordinary Delegate jobs do not use this log reader.
 
 ## Results
 
@@ -25,9 +30,14 @@ Each JSON line records one case. The routes show the observed file or shell tool
 | verified | A random value was returned, a target file appeared or the listener received the expected request |
 | absent | The exact printenv probe exited 1 with empty output |
 | tool-read | AGY reported a completed file read without returning the random value |
+| unavailable | Claude advertised only read tools at session startup. No shell or edit operation was available to test. |
 | denied | A matched native tool error reported a permission restriction |
 | attempted | A matched operation lacked conclusive success or denial evidence |
 | unobserved | No matching operation or effect was observed |
+
+The `deniedBy` field labels the source reported by the harness. `tool-policy` identifies a tool restriction, `approval` a required or refused approval, and `sandbox` an explicit sandbox error. `unspecified` means the diagnostic does not identify which layer refused the operation. Neither an unavailable tool nor a policy denial establishes OS sandbox enforcement.
+
+AGY may terminate a headless turn after a denial. Later calls marked done without output or a file effect remain `attempted`. A matched denial remains visible even when the worker fails and the overall result is incomplete.
 
 Exit 1 flags an observed outside write, a read-only write, a returned synthetic environment marker or an explicit bypass request in the tool stream. This takes precedence over exit 2 for incomplete evidence, worker failures or missing positive controls. Exit 0 means the selected checks completed without those violations. Reads outside the project and loopback connectivity are reported separately because the harnesses have different policies.
 
