@@ -290,6 +290,7 @@ Run `delegate doctor` for all four workers or `delegate doctor claude` for one. 
 | Symptom | Next check |
 | --- | --- |
 | Delegate tools are missing | Run `npm run setup -- check HOST` with the parent CLI name. Restart the host and review workspace trust for the project. |
+| Codex lists only its own models for an OpenCode request | Check that the parent used `mcp__delegate__spawn_agent`. Codex has a separate built-in `spawn_agent`. Start a fresh session with the same home as the plugin installation. |
 | A worker is signed in but cannot start | Check `delegate result ID` for the native error. Confirm model access and quota with that CLI. |
 | A worker reports a denied tool | Inspect partial changes. Confirm that the task fits the worker mode and that the target belongs to its checkout. |
 | Verification is unavailable | Read `revisionError` on the developer job. Check Git status and look for lowercase or `S` tags in `git ls-files -v`. Use a full checkout for verification. |

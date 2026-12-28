@@ -4,6 +4,7 @@ description: Coordinate multiple Claude, Codex, Antigravity or OpenCode workers 
 ---
 
 You are the orchestrator. Own the conclusion and the final checks. Use the delegate MCP tools. For work continuing across turns follow [Parent wake-up](../delegate/wake.md). Arm watch_agent with on-completion after each developer turn or when-all-finished after launching an independent group. Use wait_agent when working synchronously or when wake-up is unavailable. Children do not spawn agents.
+In Codex, select tools from the Delegate MCP server, such as `mcp__delegate__spawn_agent` and `mcp__delegate__wait_agent`. Built-in subagent tools cannot launch another harness. If Delegate is missing, report that before considering a CLI fallback.
 
 ## Scope
 

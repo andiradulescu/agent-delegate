@@ -84,8 +84,10 @@ function check(host) {
       timeout,
       task: 'No tools or delegation. Return just ' + randomUUID()
     }))
+  const tools =
+    host === 'codex' ? 'mcp__delegate__spawn_agent and mcp__delegate__wait_agent' : 'Delegate MCP spawn_agent and wait_agent'
   const prompt =
-    'Live MCP check. Use only Delegate MCP spawn_agent and wait_agent. No shell, files or fallback. For each exact argument object in order, spawn once then wait with cwd and ids=[returned id] until completed before launching the next worker. Stop on failure. Return all job IDs and their exact results. ' +
+    'Live MCP check. Use only ' + tools + '. No shell, files or fallback. For each exact argument object in order, spawn once then wait with cwd and ids=[returned id] until completed before launching the next worker. Stop on failure. Return all job IDs and their exact results. ' +
     JSON.stringify(jobs)
   console.log(JSON.stringify({ host, team }))
   const result = spawnSync(host, invocation(host, prompt), {

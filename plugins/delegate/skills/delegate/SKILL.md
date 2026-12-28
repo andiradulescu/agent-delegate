@@ -4,6 +4,7 @@ description: Delegate to another local coding agent (Claude Code, Codex, Antigra
 ---
 
 When the user authorizes delegation, use the delegate MCP tools. Never delegate from a delegated task.
+In Codex, select tools from the Delegate MCP server, such as `mcp__delegate__spawn_agent` and `mcp__delegate__wait_agent`. Built-in subagent tools cannot launch another harness. If Delegate is missing, report that before considering a CLI fallback.
 Use list_agents to check availability. Use spawn_agent with the absolute project cwd, agent (claude, codex, agy or opencode) and a bounded task. Use native model IDs only when requested. Default to read-only. Require explicit permission for workspace-write or worktree. Worktrees start at HEAD and exclude uncommitted changes. Never give workers overlapping writes.
 OpenCode uses provider/model IDs. Its workers can edit in write modes but cannot run shell tests. Use wait_agent when OpenCode is the parent.
 For background work that should wake this parent, follow [Parent wake-up](wake.md). This applies to implementation, verification and review.
