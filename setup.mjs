@@ -6,11 +6,29 @@ import { agents, launchMessage } from './plugins/delegate/src/agents.mjs'
 import pkg from './package.json' with { type: 'json' }
 
 const [action, host, ...extra] = process.argv.slice(2)
+const usage = `Usage: npm run setup -- install|check|upgrade ${agents.join('|')}
+
+Choose the CLI where you type your prompts. To ask Claude from Codex, run both commands below.
+
+  npm run setup -- install codex
+  node plugins/delegate/src/cli.mjs doctor claude
+
+Restart Codex in your project after installation. Use check to verify an existing
+installation and upgrade after pulling changes into this checkout.`
+
 function validate() {
   if (!['install', 'upgrade', 'check'].includes(action) || !agents.includes(host) || extra.length)
-    throw Error('Usage: npm run setup -- install|upgrade|check claude|agy|codex|opencode')
+    throw Error(usage)
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
 }
+
+function checkRegistration(installed) {
+  if (action === 'install' && installed)
+    throw Error(`Already installed. Run npm run setup -- check ${host} to verify it.`)
+  if (action !== 'install' && !installed)
+    throw Error(`Missing Delegate installation. Run npm run setup -- install ${host}.`)
+}
+
 const root = realpathSync(import.meta.dirname)
 const plugin = join(root, 'plugins/delegate')
 const id = 'delegate@agent-delegate'
@@ -50,7 +68,7 @@ function checkFiles(result) {
     const path = join(entry.parentPath, entry.name)
     const file = relative(plugin, path)
     if (!readFileSync(path).equals(readFileSync(join(directory, file))))
-      throw Error('Installed file differs from this checkout: ' + file + '. Run setup upgrade.')
+      throw Error(`Installed file differs from this checkout: ${file}. Run npm run setup -- upgrade ${host}.`)
   }
 }
 
@@ -97,10 +115,8 @@ function setupOpenCode() {
     if (server.disabled) throw Error('Delegate is disabled in OpenCode.')
     return true
   }
-  if (configured()) {
-    if (action === 'install') throw Error('Already installed. Use check or upgrade.')
-  } else {
-    if (action !== 'install') throw Error('Missing Delegate server. Use install.')
+  checkRegistration(configured())
+  if (action === 'install') {
     invoke('mcp', 'add', 'delegate', '--global', '--', ...command)
     if (!configured()) throw Error('OpenCode did not register the Delegate server.')
   }
@@ -108,11 +124,11 @@ function setupOpenCode() {
 }
 
 function main() {
+  if (['--help', '-h'].includes(action) && host === undefined) return console.log(usage)
   validate()
   if (host === 'opencode') return setupOpenCode()
   const before = installed()
-  if (action === 'install' && before) throw Error('Already installed. Use check or upgrade.')
-  if (action !== 'install' && !before) throw Error('Missing Delegate plugin. Use install.')
+  checkRegistration(before)
   if (before && !before.enabled) throw Error('Delegate is disabled. Review it in ' + host + '.')
   if (host !== 'agy') marketplace()
   if (action !== 'check') {
@@ -132,7 +148,8 @@ function main() {
   const version = result?.folderVersion ?? result?.version
   if (!result?.enabled || version !== pkg.version)
     throw Error(
-      'Expected enabled Delegate ' + pkg.version + ' in ' + host + '. Observed ' + (version || 'no version')
+      `Expected enabled Delegate ${pkg.version} in ${host}. Observed ${version || 'no version'}.` +
+        (action === 'check' ? ` Run npm run setup -- upgrade ${host}.` : '')
     )
   checkFiles(result)
   console.log(host + ' Delegate ' + version + ' enabled. Start a fresh session to load changes.')

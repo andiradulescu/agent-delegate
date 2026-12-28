@@ -32,13 +32,13 @@ try {
     // preserved
     "mcp": {"servers":{"other":{"type":"local","command":["node","--version"],"disabled":true}}}
   }`)
-  setup('check', /Missing Delegate/)
+  setup('check', /Missing Delegate.*npm run setup -- install opencode/)
   setup('install')
   assert.match(read(), /\/\/ preserved/)
   assert.match(read(), /"other"/)
   setup('check')
   setup('upgrade')
-  setup('install', /Already installed/)
+  setup('install', /Already installed.*npm run setup -- check opencode/)
   writeFileSync(file, read().replace('src/mcp.mjs', 'src/other.mjs'))
   setup('upgrade', /different delegate server/)
   setup('install', /different delegate server/)

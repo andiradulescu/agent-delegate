@@ -118,6 +118,15 @@ test('setup and matrix reject invalid requests and identify missing hosts withou
   const { tmpdir } = await import('node:os')
   const HOME = mkdtempSync(join(tmpdir(), 'delegate-validation-'))
   t.after(() => rmSync(HOME, { recursive: true, force: true }))
+  const help = spawnSync(process.execPath, ['setup.mjs', '--help'], {
+    encoding: 'utf8',
+    env: { HOME, PATH: HOME }
+  })
+  assert.equal(help.status, 0, help.stderr)
+  assert.match(help.stdout, /npm run setup -- install codex/)
+  assert.match(help.stdout, /doctor claude/)
+  assert.equal(help.stderr, '')
+  assert.deepEqual(readdirSync(HOME), [])
   for (const [file, args] of [
     ['setup.mjs', ['install', 'unknown']],
     ['setup.mjs', ['upgrade', 'codex', 'claude']],
