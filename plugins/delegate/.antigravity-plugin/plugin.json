@@ -1,5 +1,5 @@
 {
   "name": "delegate",
-  "version": "0.9.0-alpha.5",
+  "version": "0.9.0",
   "description": "Delegate local tasks to Claude Code, Codex and Antigravity."
 }
