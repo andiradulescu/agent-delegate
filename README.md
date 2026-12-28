@@ -134,6 +134,8 @@ An `accepted` receipt confirms that Codex accepted input on the active turn. Che
 
 Steerable jobs use Codex app-server over stdio and a local Unix socket under `~/.agent-delegate`. The worker checks its read-only sandbox and approval policy and refuses unexpected MCP servers before sending the task. Codex stores the session in the dedicated home. Follow-ups resume it through ordinary Codex exec and cannot be steered.
 
+For Claude and AGY, use a queued follow-up. In local tests, a Claude ACP correction during final text generation produced two native results under one response. AGY returned separate turn completions for concurrent prompts. Delegate counts each queued follow-up as a separate turn.
+
 ### Queued follow-ups
 
 ```sh
