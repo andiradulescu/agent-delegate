@@ -1,7 +1,7 @@
 {
   "name": "delegate",
   "version": "1.0.2",
-  "description": "Run local Claude Code, Codex and Antigravity agents for reviews, implementation and verification.",
+  "description": "Run local Claude Code, Codex, Antigravity and OpenCode agents for reviews, implementation and verification.",
   "author": {
     "name": "Andrei Radulescu",
     "email": "andi.radulescu@gmail.com"
@@ -9,7 +9,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Agent Delegate",
-    "shortDescription": "Coordinate Claude Code, Codex and Antigravity agents.",
+    "shortDescription": "Coordinate Claude Code, Codex, Antigravity and OpenCode agents.",
     "category": "Coding",
     "capabilities": [
       "Interactive",

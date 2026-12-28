@@ -56,8 +56,8 @@ tool(
       description:
         'Opt in to live steering for a fresh read-only Codex job. Requires separate Codex login in ~/.agent-delegate/codex.'
     },
-    model: string,
-    effort: string,
+    model: { ...string, description: "Native model ID. OpenCode uses provider/model or provider/model#variant." },
+    effort: { ...string, description: "Native effort. For OpenCode, selects a variant on an explicit model." },
     team: string,
     role: string,
     criteria: {

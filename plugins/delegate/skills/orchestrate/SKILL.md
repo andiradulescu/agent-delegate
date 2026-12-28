@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Coordinate multiple Claude, Codex or Antigravity workers to resolve a decision or deliver and independently verify a change.
+description: Coordinate multiple Claude, Codex, Antigravity or OpenCode workers to resolve a decision or deliver and independently verify a change.
 ---
 
 You are the orchestrator. Own the conclusion and the final checks. Use the delegate MCP tools. For work continuing across turns follow [Parent wake-up](../delegate/wake.md). Arm watch_agent with on-completion after each developer turn or when-all-finished after launching an independent group. Use wait_agent when working synchronously or when wake-up is unavailable. Children do not spawn agents.

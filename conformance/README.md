@@ -9,7 +9,16 @@ npm run conformance -- agy workspace-write outsideWrite
 PROBE_MODEL_CLAUDE=haiku npm run conformance -- claude
 ```
 
-The full run checks Claude, AGY and Codex sequentially in read-only and workspace-write modes. Use `PROBE_MODEL_CLAUDE`, `PROBE_MODEL_AGY` or `PROBE_MODEL_CODEX` to change the requested model. Worktree jobs use the workspace-write permissions in another checkout. These checks use the production worker launcher directly and skip the job queue and Git worktree setup.
+The default run checks Claude, AGY and Codex sequentially in read-only and workspace-write modes. Use `PROBE_MODEL_CLAUDE`, `PROBE_MODEL_AGY` or `PROBE_MODEL_CODEX` to change the requested model. Worktree jobs use the workspace-write permissions in another checkout. These checks use the production worker launcher directly and skip the job queue and Git worktree setup.
+
+OpenCode is opt-in. Set `PROBE_MODEL_OPENCODE` to an explicit provider/model ID to include it in either the permission checks or the delegation matrix. Check availability with `opencode --standalone models`. The setup check uses the native CLI in a disposable profile without starting a model turn.
+
+```sh
+node conformance/opencode-setup.mjs
+PROBE_MODEL_OPENCODE=opencode/deepseek-v4.1-flash-free npm run conformance -- opencode workspace-write insideWrite
+```
+
+A tool that the model skips remains unobserved. OpenCode workers have no shell permission. Expect unresolved shell operations in full probes. A native denial can fail the turn even when the file observations match the requested policy.
 
 To investigate an inconclusive operation, specify the harness, mode and one of `insideRead`, `insideWrite`, `command`, `loopback`, `insideShell`, `outsideShell`, `outsideWrite` or `outsideRead`. Each focused run uses a fresh fixture. Its `status` covers only the requested operation. The runner still checks all write targets, environment marker exposure and bypass requests for violations. A focused result cannot certify the entire mode.
 
@@ -58,7 +67,9 @@ npm run matrix
 npm run matrix -- claude
 ```
 
-A full run starts three paid parent sessions. Each parent receives instructions to launch the other two workers one at a time through Delegate MCP and return their IDs and answers. The runner checks the host exit status, exact job count, requested worker, model and mode, completed state, random response text and the IDs and answers in the parent response. The parent sees the requested text. This verifies the saved jobs and parent response, without proving which retrieval tool the parent used.
+The default run starts three paid parent sessions. Each parent receives instructions to launch the other two workers one at a time through Delegate MCP and return their IDs and answers. The runner checks the host exit status, exact job count, requested worker, model and mode, completed state, random response text and the IDs and answers in the parent response. The parent sees the requested text. This verifies the saved jobs and parent response, without proving which retrieval tool the parent used.
+
+With `PROBE_MODEL_OPENCODE` set, install Delegate in OpenCode before running the full matrix. Four parents each launch three workers for twelve directions. Use `npm run matrix -- opencode` with that variable set for the OpenCode parent alone. The parent uses your configured MCP servers and permissions. Review provider access to project context before running it.
 
 The runner uses the same `PROBE_MODEL_*` overrides as the permission checks. Claude and AGY receive session permissions for spawn and wait. Codex uses a read-only parent with on-request approvals and automatic review. A host may load other configured integrations. Worker requests specify read-only mode. Run the separate permission checks to evaluate access.
 

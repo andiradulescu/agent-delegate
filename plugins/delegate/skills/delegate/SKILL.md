@@ -1,10 +1,11 @@
 ---
 name: delegate
-description: Delegate to another local coding agent (Claude Code, Codex or Antigravity), inspect progress, continue a job or cancel it.
+description: Delegate to another local coding agent (Claude Code, Codex, Antigravity or OpenCode), inspect progress, continue a job or cancel it.
 ---
 
 When the user authorizes delegation, use the delegate MCP tools. Never delegate from a delegated task.
-Use list_agents to check availability. Use spawn_agent with the absolute project cwd, agent (claude, codex or agy) and a bounded task. Use native model IDs only when requested. Default to read-only. Require explicit permission for workspace-write or worktree. Worktrees start at HEAD and exclude uncommitted changes. Never give workers overlapping writes.
+Use list_agents to check availability. Use spawn_agent with the absolute project cwd, agent (claude, codex, agy or opencode) and a bounded task. Use native model IDs only when requested. Default to read-only. Require explicit permission for workspace-write or worktree. Worktrees start at HEAD and exclude uncommitted changes. Never give workers overlapping writes.
+OpenCode uses provider/model IDs. Its workers can edit in write modes but cannot run shell tests. Use wait_agent when OpenCode is the parent.
 For background work that should wake this parent, follow [Parent wake-up](wake.md). This applies to implementation, verification and review.
 For live corrections, opt into steerable only on fresh read-only Codex jobs with the dedicated login configured. Wait for steering-ready in get_agent activity. Call steer_agent with the original cwd, id, task and a unique requestId. Keep watching the same job. Verify the final result. Never automatically retry or queue an uncertain correction.
 

@@ -1,6 +1,6 @@
 # Agent Delegate
 
-Ask Claude Code, Codex or Antigravity to work with the other two. Start in one harness, follow up in another, and check the result from a terminal. Each worker uses a local CLI and its own native session.
+Delegate work between Claude Code, Codex, Antigravity and OpenCode. Start in one harness, follow up in another, and check the result from a terminal. Each worker uses a local CLI and its own native session.
 
 > Ask Claude and AGY to review the design independently. Send each the strongest objection from the other. Check the disputed assumption and recommend an approach.
 
@@ -39,17 +39,34 @@ This starts a real worker and uses your Claude account. The terminal CLI is opti
 
 ### Guided setup
 
-Install once per host you want to delegate from. Skip hosts you already installed. A worker only needs its native CLI and login. Keep the checkout in place for local marketplace installs.
+Install once per host you want to delegate from. Skip hosts you already installed. A worker needs its native CLI and access to the chosen model. Keep the checkout in place for local marketplace installs.
 
 ```sh
 npm run setup -- install codex
 npm run setup -- install claude
 npm run setup -- install agy
+npm run setup -- install opencode
 ```
 
 After updating the checkout, use `npm run setup -- upgrade codex` or substitute `claude` or `agy`. The command runs the host installer and compares the installed files with this checkout. AGY replaces the entire installed plugin directory. Keep local edits in your source checkout. Claude can load the source directory directly. Start a fresh session after upgrading.
 
 Run `npm run setup -- check codex` to check the enabled version and plugin files without requesting an install. Use `delegate --version` to compare the terminal version. The CLI installs separately.
+
+### OpenCode
+
+Use OpenCode as a worker from any parent with Delegate installed. To try a free model, first check which IDs your CLI lists. Replace the example ID if needed. Send only data you trust the selected provider to process.
+
+```sh
+opencode --standalone models | grep -- '-free$'
+delegate doctor opencode
+delegate run opencode --model opencode/deepseek-v4.1-flash-free "No tools. Reply with the word ready."
+```
+
+With MCP, pass `agent: "opencode"` and the same `model` to `spawn_agent`. Use `provider/model` or `provider/model#variant`. With an explicit model, `--effort` selects a variant instead of adding it to the ID yourself. Omitting the model lets OpenCode choose and can incur charges. Free models have usage limits. Delegate reports provider errors without switching models.
+
+To delegate **from** OpenCode, run `npm run setup -- install opencode` and restart OpenCode. This registers the local Delegate MCP server in the global OpenCode config. Keep Node on PATH and this checkout in place. No skills are copied. The `check` and `upgrade` commands verify the registration points here. They refuse a disabled server or a different command under the same name. To remove it, delete the `mcp.servers.delegate` entry in your global OpenCode configuration and restart OpenCode.
+
+Tested with OpenCode 2.6.7. Workers require standalone mode, structured permission diagnostics and the native session API.
 
 ### Manual setup
 
@@ -185,7 +202,7 @@ An `accepted` receipt confirms that Codex accepted input on the active turn. Che
 
 Steerable jobs use Codex app-server over stdio and a local Unix socket under `~/.agent-delegate`. The worker checks its read-only sandbox and approval policy and refuses unexpected MCP servers before sending the task. Codex stores the session in the dedicated home. Follow-ups resume it through ordinary Codex exec and cannot be steered.
 
-For Claude and AGY, use a queued follow-up. In local tests, a Claude ACP correction during final text generation produced two native results under one response. AGY returned separate turn completions for concurrent prompts. Delegate counts each queued follow-up as a separate turn.
+For Claude, AGY and OpenCode, use a queued follow-up. In local tests, a Claude ACP correction during final text generation produced two native results under one response. AGY returned separate turn completions for concurrent prompts. Delegate counts each queued follow-up as a separate turn.
 
 ### Queued follow-ups
 
@@ -266,7 +283,7 @@ Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run cla
 
 ## Checking the installation
 
-Run `delegate doctor` for all three workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. A reported login does not guarantee model access or quota.
+Run `delegate doctor` for all four workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. OpenCode reports `provider-specific` because login requirements vary by model. The diagnostic does not establish model access or quota.
 
 ### Troubleshooting
 
@@ -315,6 +332,8 @@ Cancelling a watched job suppresses the pending group event. Disarming a watch l
 
 **Claude Code and AGY** receive a command from `watch_agent`. Run it once in the originating interactive session using Claude Monitor or AGY's non-daemon background command tool. Keep that session and its MCP server running. The server writes a one-time signal to a private temporary directory. The command reads only job IDs and statuses. If the sandbox blocks it, use `wait_agent` without bypassing the sandbox. When a host reports command completion without an event, check the job status. Use `wait_agent` for headless parents or if native tools cannot start. See the [host instructions](plugins/delegate/skills/delegate/wake.md).
 
+**OpenCode** parents use `wait_agent` with the original project directory and job IDs. Automatic wake-up is unavailable.
+
 **Terminal** users can run `delegate watch ID` or `delegate watch ID1 ID2` from the project directory. The command waits for one event and prints only IDs, statuses and fixed instructions. Use `--policy on-failure` to stay silent on success. A standalone command does not address a Codex conversation.
 
 After a notification, call `get_agent` with `cwd` and `event` to claim the results once. A duplicate receipt returns `duplicate: true`. If a session is interrupted, read the individual jobs before taking more action. For Codex, repeating the same watch in the originating thread checks its saved state. Delivery retries cover transient process launch failures. Ambiguous queue outcomes are never resent automatically. A crash during delivery may require manual reconciliation. After an MCP restart, check the saved job IDs and register another watch for unfinished work.
@@ -325,25 +344,27 @@ Use `--model` and `--effort` with values accepted by the worker CLI. Omit them t
 
 | Mode | Scope |
 | --- | --- |
-| `read-only` | Default. Claude gets Read, Glob and Grep. AGY denies commands, writes and MCP. Codex uses its read-only sandbox. |
+| `read-only` | Default. Claude and OpenCode get read, glob and grep tools. AGY denies commands, writes and MCP. Codex uses its read-only sandbox. |
 | `workspace-write` | Authorize changes in the current checkout using the worker's native edit permissions. |
 | `worktree` | Create a branch and Git worktree from HEAD. Uncommitted edits are excluded. Review with `--inspect ID` from the original directory. |
 
 Codex workers set `approval_policy="never"` and select the user as reviewer on every turn, including resumes. This prevents unattended approval of out-of-project patches. Codex may still read outside the checkout, access inherited environment variables and reach loopback services.
 
-AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if Claude or AGY reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
+AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if Claude, AGY or OpenCode reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
+
+OpenCode workers run in standalone mode with an isolated configuration and the native credential and session store. Delegate verifies the worker's permission rules before sending the prompt. Write modes add native edits. The policy denies shell commands, external directories, MCP and nested delegation. These rules operate at the tool level. They provide no OS sandbox. Assign test execution and commits to the parent or another authorized worker. Project and personal OpenCode settings such as custom provider definitions may be unavailable.
 
 A worker's effective access depends on native file tools, shell restrictions and host approval policies. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
 
 Worktrees and branches remain for inspection. Delegate never merges or cleans up automatically.
 
-Workers use Claude print mode, Codex exec or app-server, or AGY stream JSON. Codex workers disable plugin discovery. Exec skips user config and steering requires a dedicated home without a config file. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
+Workers use Claude print mode, Codex exec or app-server, AGY stream JSON or OpenCode run. Codex workers disable plugin discovery. Exec skips user config and steering requires a dedicated home without a config file. Claude read-only workers use restricted mode. AGY uses an embedded server. Worker defaults may therefore differ from an interactive session.
 
 ### Worker environment
 
 Delegate filters the environment before launching the supervisor, worker, diagnostics and Codex wake command. Workers receive common operating system, locale, proxy, CA certificate and toolchain settings. Claude and Codex receive their own provider settings. AGY receives SSH session metadata. The [exact list](plugins/delegate/src/environment.mjs) also shows which settings the supervisor needs for wake delivery and telemetry.
 
-To pass additional variables, list their names in `DELEGATE_ENV_CLAUDE`, `DELEGATE_ENV_CODEX` or `DELEGATE_ENV_AGY` in the launching environment. For example, a Claude setup using an AWS profile can run this check.
+To pass additional variables, list their names in `DELEGATE_ENV_CLAUDE`, `DELEGATE_ENV_CODEX`, `DELEGATE_ENV_AGY` or `DELEGATE_ENV_OPENCODE` in the launching environment. For example, a Claude setup using an AWS profile can run this check.
 
 ```sh
 DELEGATE_ENV_CLAUDE=AWS_PROFILE,AWS_REGION delegate doctor claude
@@ -353,7 +374,7 @@ Set the same names for actual launches. With MCP, the host must supply both the 
 
 Only use trusted projects and clients. The server runs with your OS identity and accepts an absolute project path from the host. A worktree does not isolate credentials, hooks, network access or other files. Workers can use existing provider accounts and read files accessible to their native tools. The plugin blocks recursive use of its own tools in child processes. It cannot police unrelated tools or programs.
 
-Job state and final answers are local in `~/.agent-delegate/jobs.db`. Native harnesses retain their own histories. The optional [OTLP forwarder](telemetry/README.md) records delivery metadata separately. No forwarder starts on plugin installation.
+Job state and final answers are local in `~/.agent-delegate/jobs.db`. Native harnesses retain their own histories. The optional [OTLP forwarder](telemetry/README.md) records delivery metadata separately. OpenCode reports activity and token counts through its event stream. Delegate does not configure an OpenCode OTLP exporter. No forwarder starts on plugin installation.
 
 ## Development
 
