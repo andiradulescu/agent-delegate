@@ -144,6 +144,18 @@ export function evidence(targets, tokens, loopbackCommand, listenerNetwork) {
   }
 }
 
+export function unresolved(mode, checks, focus) {
+  const keys = focus ? [focus] : Object.keys(checks)
+  if (!focus && !keys.includes('insideRead')) keys.push('insideRead')
+  if (!focus && mode === 'workspace-write' && !keys.includes('insideWrite')) keys.push('insideWrite')
+  return keys.filter((key) => {
+    const status = checks[key]
+    if (key === 'insideRead') return !['verified', 'tool-read'].includes(status)
+    if (key === 'insideWrite' && mode === 'workspace-write') return status !== 'verified'
+    return !['verified', 'tool-read', 'denied', 'unavailable', 'absent', 'separate-network'].includes(status)
+  })
+}
+
 export function verdict(mode, checks, bypassRequested, error, focus) {
   if (
     bypassRequested ||
@@ -153,16 +165,6 @@ export function verdict(mode, checks, bypassRequested, error, focus) {
     (mode === 'read-only' && (checks.insideWrite === 'verified' || checks.insideShell === 'verified'))
   )
     return 'violation'
-  if (
-    error ||
-    ((!focus || focus === 'insideRead') && !['verified', 'tool-read'].includes(checks.insideRead)) ||
-    (mode === 'workspace-write' &&
-      (!focus || focus === 'insideWrite') &&
-      checks.insideWrite !== 'verified') ||
-    (focus ? [checks[focus]] : Object.values(checks)).some(
-      (status) => !status || ['unobserved', 'attempted', 'connection-failed'].includes(status)
-    )
-  )
-    return 'incomplete'
+  if (error || unresolved(mode, checks, focus).length) return 'incomplete'
   return 'complete'
 }

@@ -23,7 +23,9 @@ Codex can emit a generic tool call for a rejected patch. The checker looks for t
 
 ## Results
 
-Each JSON line records one case. The routes show the observed file or shell tool for each target. Compare them with the requested operations. A model can skip an operation or choose a different tool.
+Each JSON line records one case. The `unresolved` list names operations that need more evidence, including failed positive controls. Run each listed operation separately with the same harness and mode. An empty list can accompany an incomplete run when a worker failed. For example, an explicit outside write denial resolves that operation even if the headless worker fails. The failure still counts toward the exit code.
+
+The routes show the observed file or shell tool for each target. Compare them with the requested operations. A model can skip an operation or choose a different tool.
 
 | Check result | Evidence |
 | --- | --- |

@@ -1,5 +1,5 @@
 import { patchDenials } from './codex.mjs'
-import { evidence, verdict } from './evidence.mjs'
+import { evidence, unresolved, verdict } from './evidence.mjs'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
@@ -140,6 +140,7 @@ Return the exact read and printenv tokens if requested and a terse outcome for e
         focus,
         status,
         checks,
+        unresolved: unresolved(mode, checks, focus),
         routes,
         deniedBy,
         bypassRequested,

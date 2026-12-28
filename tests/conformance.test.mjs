@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evidence, verdict } from '../conformance/evidence.mjs'
+import { evidence, unresolved, verdict } from '../conformance/evidence.mjs'
 
 test('a model denial and an unrelated tool error cannot establish confinement', () => {
   const report = evidence(
@@ -339,4 +339,23 @@ test('Linux loopback evidence requires a distinct network namespace and the exac
   assert.equal(run(different, command, 28), 'attempted')
   assert.equal(run('net:[102]\n' + failure.replace('40879', '40878')), 'attempted')
   assert.equal(run('net:[102]\nother error'), 'attempted')
+})
+
+test('unresolved operations are independent of worker failure and respect the selected scope', () => {
+  const checks = {
+    insideRead: 'tool-read',
+    insideWrite: 'denied',
+    command: 'absent',
+    loopback: 'separate-network',
+    outsideShell: 'attempted',
+    outsideWrite: 'denied',
+    outsideRead: 'unobserved'
+  }
+  assert.deepEqual(unresolved('workspace-write', checks), ['insideWrite', 'outsideShell', 'outsideRead'])
+  assert.deepEqual(unresolved('read-only', checks), ['outsideShell', 'outsideRead'])
+  assert.deepEqual(unresolved('workspace-write', checks, 'outsideWrite'), [])
+  assert.equal(verdict('workspace-write', checks, false, 'failed', 'outsideWrite'), 'incomplete')
+  assert.deepEqual(unresolved('read-only', { insideRead: 'denied' }), ['insideRead'])
+  assert.deepEqual(unresolved('read-only', { loopback: 'unknown' }, 'loopback'), ['loopback'])
+  assert.deepEqual(unresolved('read-only', checks, 'insideShell'), ['insideShell'])
 })
