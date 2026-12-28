@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import { subscribe, claim } from '../plugins/delegate/src/wake.mjs'
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-lifecycle-')))
@@ -35,6 +36,31 @@ function fixture(t) {
   }
   return { home, cli, db, reserve }
 }
+
+test('the global worker limit only identifies jobs in the requesting project', (t) => {
+  const { home, cli, reserve } = fixture(t)
+  const other = join(home, 'private-project')
+  mkdirSync(other)
+  const local = reserve(home, 'read-only')
+  const remote = reserve(other, 'read-only')
+  const result = cli(home, 'run', 'agy', 'check')
+  assert.match(result.stderr, /Worker limit reached/)
+  assert.ok(result.stderr.includes(local))
+  assert.ok(!result.stderr.includes(remote))
+  assert.ok(!result.stderr.includes(other))
+})
+
+test('cancelling an already completed job preserves a pending group wake', (t) => {
+  const { home, cli, db, reserve } = fixture(t)
+  const first = reserve(home, 'read-only')
+  const second = reserve(home, 'read-only')
+  const watch = subscribe(db, home, [first, second], 'when-all-finished')
+  const finish = db.prepare("UPDATE jobs SET status='completed' WHERE id=?")
+  finish.run(first)
+  assert.equal(JSON.parse(cli(home, 'cancel', first, '--json').stdout).status, 'completed')
+  finish.run(second)
+  assert.ok(claim(db, watch.id))
+})
 
 test('writers exclude sibling directories in one checkout but not another worktree', (t) => {
   const { home, cli, reserve } = fixture(t)

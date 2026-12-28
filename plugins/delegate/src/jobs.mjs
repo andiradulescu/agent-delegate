@@ -430,10 +430,10 @@ export async function start(
       AND NOT EXISTS (SELECT 1 FROM jobs WHERE parent=turn.id AND status IN ('running','queued','cancelling'))`
       )
       .all(queue ? parent : null)
-    if (running.length >= workerLimit)
-      throw Error(
-        'Worker limit reached. Active jobs: ' + running.map((r) => r.id + ' in ' + r.root).join(', ')
-      )
+    if (running.length >= workerLimit) {
+      const local = running.filter((r) => r.root === root).map((r) => r.id)
+      throw Error('Worker limit reached.' + (local.length ? ' Active jobs here: ' + local.join(', ') : ''))
+    }
     if (
       running.some((r) => {
         const other = JSON.parse(r.options)
@@ -526,12 +526,13 @@ export function steer(id, task, requestId, root = current, signal) {
 
 export function cancel(id, root = current) {
   get(id, root)
-  db.prepare(
+  const { changes } = db.prepare(
     `UPDATE jobs SET status=CASE WHEN status='queued' AND id IN (SELECT job FROM pending_tasks) THEN 'cancelled' ELSE 'cancelling' END,
     event=CASE WHEN event='queue-interrupted' THEN NULL ELSE event END,
     updated=CASE WHEN id IN (SELECT job FROM pending_tasks) THEN ? ELSE updated END
     WHERE id=? AND status IN ('queued','running')`
   ).run(Date.now(), id)
+  if (!changes) return get(id, root)
   db.prepare(
     "UPDATE watches SET state='suppressed',updated=? WHERE state='waiting' AND root=? AND ? IN (SELECT value FROM json_each(ids))"
   ).run(Date.now(), root, id)
