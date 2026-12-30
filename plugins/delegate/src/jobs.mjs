@@ -59,7 +59,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS jobs(
     WHERE status IN ('queued','running','cancelling')`)
 
 setup(db)
-const record = setupProgress(db)
+const record = setupProgress(db, heartbeatMs)
 
 function update(id, status, output) {
   // A concurrent cancellation wins until the terminal update commits.
@@ -119,6 +119,7 @@ function unpack(row) {
 }
 
 function checked(job) {
+  if (job.status === 'running') job.latest = latest(db, job.id)
   if (job.inspect && job.status === 'completed') {
     job.freshness = freshness(job.cwd, job.revision)
     if (!job.needsAnswer && job.freshness === 'current' && job.role === 'verifier' && job.criteria)

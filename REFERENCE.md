@@ -278,7 +278,9 @@ delegate logs JOB_ID --json
 
 Status shows the latest activity. Logs begin at the first recorded event. Add `--follow` to continue until the job ends. Ctrl-C stops the viewer and leaves the worker running. JSON logs emit one object per line. Use `delegate result JOB_ID` for the final answer or failure.
 
-For MCP, call `get_agent` with `cwd`, `id` and `after: 0`. Each response includes status, the latest event and up to 100 events. Use the last returned `events` entry's `seq` as the next cursor. Drain pages while `more` is true. When `active` is false and no pages remain, the log is complete.
+For running jobs, `get_agent` with an ID and `wait_agent` include the latest activity in `latest`. AGY's `responding` events record incoming response text at most once every five seconds during continuous output. The log stores only the timestamp and event type. A supervisor heartbeat advances `updated` even when the worker is silent.
+
+For a full log, call `get_agent` with `cwd`, `id` and `after: 0`. Each response includes status, the latest event and up to 100 events. Use the last returned `events` entry's `seq` as the next cursor. Drain pages while `more` is true. When `active` is false and no pages remain, the log is complete.
 
 The local job database records lifecycle transitions, tool categories, reported failures and token counts when available. It excludes prompts, arguments, file contents and answers from the activity log. Results remain separately accessible. Historical jobs have no backfilled events. Hosts report tool failures and cached tokens differently. Counts are provider reports and do not determine cost.
 

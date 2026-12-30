@@ -2,6 +2,7 @@ import { openCodeArgs, withOpenCode, consumeOpenCode } from './opencode.mjs'
 import { environment } from './environment.mjs'
 import { steeringHome, steeringSession } from './steering.mjs'
 import { taskWithCriteria } from './criteria.mjs'
+import { permissionDenied } from './progress.mjs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
@@ -105,10 +106,17 @@ export function invocation(options, task) {
   return { args, input }
 }
 
-function permissionError(agent, denials, field) {
-  const tools = new Set(denials.map((item) => item?.[field] || 'unknown tool'))
-  return agent + ' headless permission denied for ' + [...tools].join(', ') +
+function permissionError(agent, tools) {
+  return agent + ' headless permission denied for ' + tools.join(', ') +
     '. Check for partial changes before retrying.'
+}
+
+function agyAction(name) {
+  if (name === 'run_command') return 'command'
+  const actions = [
+    'read_file', 'write_file', 'command', 'grep_search', 'find_by_name', 'mcp', 'execute_url', 'download_url'
+  ]
+  return actions.includes(name) ? name : 'unknown tool'
 }
 
 export function consume(state, e) {
@@ -126,13 +134,27 @@ export function consume(state, e) {
     state.session = e.conversation_id
     if (e.init?.model) state.modelsUsed = [e.init.model]
   }
+  const step = e.step_update
+  if (step?.state === 'ERROR' && step.tool_name && permissionDenied(step.tool_info?.error?.message)) {
+    state.deniedSteps ??= new Map()
+    state.deniedSteps.set(step.step_index ?? step.tool_name, agyAction(step.tool_name))
+  }
   if (e.event === 'result') {
     const r = e.result ?? {}
     state.session = r.conversation_id || state.session
     state.result = r.response
     if (r.status !== 'SUCCESS' || r.error) state.error = r.error || r.status || 'AGY failed'
-    else if (r.denied_actions?.length)
-      state.error = permissionError('AGY', r.denied_actions, 'action')
+    if (state.deniedSteps || r.denied_actions?.length) {
+      // AGY can omit denied steps in its final summary. Count each streamed step only once.
+      const counts = new Map()
+      for (const name of state.deniedSteps?.values() ?? []) counts.set(name, (counts.get(name) ?? 0) + 1)
+      for (const item of r.denied_actions ?? []) {
+        const name = agyAction(item?.action)
+        if (!counts.has(name)) counts.set(name, 1)
+      }
+      const tools = [...counts].map(([name, count]) => (count > 1 ? name + ' (' + count + ')' : name))
+      state.error = [state.error, permissionError('AGY', tools)].filter(Boolean).join(' ')
+    }
     state.done = true
   }
   if (e.type === 'result') {
@@ -150,8 +172,10 @@ export function consume(state, e) {
         state.error =
           'Claude sandbox unavailable. ' + (missing?.join(', ') || 'Check native sandbox requirements.')
       } else state.error = e.result || e.subtype || 'Claude failed'
-    } else if (e.permission_denials?.length)
-      state.error = permissionError('Claude', e.permission_denials, 'tool_name')
+    } else if (e.permission_denials?.length) {
+      const tools = new Set(e.permission_denials.map((d) => d?.tool_name || 'unknown tool'))
+      state.error = permissionError('Claude', [...tools])
+    }
     state.done = true
   }
 }

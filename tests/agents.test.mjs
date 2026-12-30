@@ -189,3 +189,31 @@ test('Claude sandbox startup failures identify missing dependencies without sugg
   assert.match(state.error, /socat/)
   assert.doesNotMatch(state.error, /failIfUnavailable=false/)
 })
+
+test('AGY includes blocked commands omitted from its final permission report', () => {
+  const state = {}
+  for (const [step_index, tool_name] of ['read_file', 'run_command', 'run_command'].entries()) {
+    consume(state, {
+      event: 'step_update',
+      step_update: {
+        step_index, tool_name, state: 'ERROR',
+        tool_info: { error: { message: 'permission check failed for private-path: user denied permission' } }
+      }
+    })
+  }
+  consume(state, { event: 'result', result: { status: 'SUCCESS', denied_actions: [{ action: 'read_file' }] } })
+  assert.equal(state.error, 'AGY headless permission denied for read_file, command (2). Check for partial changes before retrying.')
+})
+
+test('AGY distinguishes a blocked step from an ordinary tool error', () => {
+  for (const message of ['user denied permission', 'file missing']) {
+    const state = {}
+    consume(state, {
+      event: 'step_update',
+      step_update: { state: 'ERROR', tool_name: 'run_command', tool_info: { error: { message } } }
+    })
+    consume(state, { event: 'result', result: { status: 'SUCCESS', response: 'done' } })
+    if (message === 'file missing') assert.equal(state.error, undefined)
+    else assert.match(state.error, /permission denied for command/)
+  }
+})

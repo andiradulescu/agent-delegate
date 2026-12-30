@@ -72,3 +72,19 @@ test('progress pages isolate jobs and resume across interleaved records without 
   )
   db.close()
 })
+
+test('AGY response updates are sampled per worker without storing text or counting a heartbeat', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY, created INTEGER, status TEXT, event TEXT)')
+  const record = setupProgress(db, 5000)
+  const step = { state: 'ACTIVE', step_type: 'agent_response', text_delta: 'private' }
+  for (const time of [100, 101, 5100]) record('a', { step_update: step }, time)
+  record('a', { step_update: { ...step, step_type: 'user_input' } }, 10100)
+  record('b', { step_update: step }, 5101)
+  assert.deepEqual(page(db, 'a', 0).events, [
+    { seq: 1, time: 100, kind: 'responding' },
+    { seq: 2, time: 5100, kind: 'responding' }
+  ])
+  assert.equal(page(db, 'b', 0).events.length, 1)
+  db.close()
+})

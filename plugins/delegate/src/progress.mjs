@@ -31,13 +31,15 @@ function category(name) {
   }
 }
 
-function outcome(failed, diagnostic) {
-  if (!failed) return 'tool-finished'
+export function permissionDenied(diagnostic) {
   return /permission denied|denied by sandbox|denied permission|requires approval|needs approval|operation not permitted/i.test(
     diagnostic
   )
-    ? 'permission-denied'
-    : 'tool-failed'
+}
+
+function outcome(failed, diagnostic) {
+  if (!failed) return 'tool-finished'
+  return permissionDenied(diagnostic) ? 'permission-denied' : 'tool-failed'
 }
 
 export function activity(e) {
@@ -58,6 +60,8 @@ export function activity(e) {
       tool(outcome(item.status === 'failed' || item.exit_code > 0, item.aggregated_output), item.type)
   }
   const step = e.step_update
+  if (step?.step_type === 'agent_response' && step.state === 'ACTIVE' && step.text_delta)
+    events.push({ kind: 'responding' })
   if (step?.tool_name) {
     if (step.state === 'ACTIVE') tool('tool-started', step.tool_name)
     if (['DONE', 'ERROR'].includes(step.state))
@@ -88,7 +92,7 @@ export function activity(e) {
 }
 
 // Triggers record transitions atomically, including cancellation and supervisor recovery.
-export function setupProgress(db) {
+export function setupProgress(db, sampleMs) {
   db.exec(`CREATE TABLE IF NOT EXISTS progress(
     seq INTEGER PRIMARY KEY, job TEXT NOT NULL, time INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS job_progress ON progress(job,seq);
@@ -102,8 +106,15 @@ export function setupProgress(db) {
       INSERT INTO progress(job,time,data) VALUES(NEW.id,CAST(unixepoch('subsec')*1000 AS INTEGER),json_object('kind','supervisor-lost'));
     END;`)
   const insert = db.prepare('INSERT INTO progress(job,time,data) VALUES (?,?,?)')
-  return (id, event) => {
-    for (const entry of activity(event)) insert.run(id, Date.now(), JSON.stringify(entry))
+  const responses = new Map()
+  return (id, event, time = Date.now()) => {
+    for (const entry of activity(event)) {
+      if (entry.kind === 'responding') {
+        if (responses.has(id) && time - responses.get(id) < sampleMs) continue
+        responses.set(id, time)
+      } else responses.delete(id)
+      insert.run(id, time, JSON.stringify(entry))
+    }
   }
 }
 
