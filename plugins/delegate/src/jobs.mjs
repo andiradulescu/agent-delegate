@@ -2,6 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
+import { reviewTask } from './review.mjs'
 import {
   baseline,
   cleanupWorktree,
@@ -338,6 +339,7 @@ export async function start(
     role,
     inspect,
     criteria,
+    diffs,
     queue,
     durable,
     steerable,
@@ -348,6 +350,12 @@ export async function start(
 ) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   if (durable && (!queue || !parent)) throw Error('Durable delivery requires --queue on a follow-up')
+  if (diffs !== undefined) {
+    if (parent || inspect || mode !== 'read-only')
+      throw Error('Diff attachments require a fresh read-only job without inspect')
+    if (!Array.isArray(diffs) || !diffs.length || diffs.some((d) => typeof d !== 'string' || !d.trim()))
+      throw Error('Expected a nonempty list of Git diffs')
+  }
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff / 1000))
     throw Error('Invalid timeout in seconds')
   if (!statSync(root).isDirectory()) throw Error('Expected a project directory')
@@ -403,6 +411,7 @@ export async function start(
     durable,
     steerable,
     steeringSession,
+    diffs,
     criteria
   }
   if (mode === 'worktree' && !parent) options.cwd = join(realpathSync(home), 'worktrees', id)
@@ -636,6 +645,7 @@ export async function supervise(id, task) {
       })
     }
     if (job.inspect) requireCurrent(job.cwd, job.revision)
+    if (job.diffs) task = await reviewTask(job.cwd, job.diffs, task, job.agent, controller.signal)
     const before = job.mode === 'read-only' ? null : baseline(job.cwd)
     // Integration needs the starting commit even if this turn is interrupted and later resumed.
     if (job.mode === 'worktree' && !job.parent && before.revision)

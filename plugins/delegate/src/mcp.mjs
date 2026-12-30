@@ -42,14 +42,21 @@ function tool(name, description, properties = {}, required = []) {
   })
 }
 
-tool('list_agents', 'Check installed local coding CLIs and versions.')
+tool('list_agents', 'Check installed CLIs, versions and read-only tool access before assigning work.')
 tool(
   'spawn_agent',
-  'Start a background worker. Default read-only. Only use write modes with explicit user authorization.',
+  'Start a background worker. Default read-only. Only Codex has a shell in read-only mode. Attach diffs for Git reviews. Only use write modes with explicit user authorization.',
   {
     cwd,
     agent: { ...string, enum: agents },
     task: string,
+    diffs: {
+      type: 'array',
+      items: string,
+      minItems: 1,
+      description:
+        'Attach Git patches for a fresh read-only review without inspect. Use BASE..HEAD or working (tracked edits against HEAD). Prefix nested repositories with their relative paths, e.g. ["api:main..HEAD","ui:working"]. Share only authorized changes.'
+    },
     mode: { ...string, enum: ['read-only', 'workspace-write', 'worktree'] },
     steerable: {
       type: 'boolean',

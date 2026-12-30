@@ -65,6 +65,10 @@ For OpenCode, run `opencode --standalone models` and copy a `provider/model` ID.
 
 ## Prompts to try
 
+**Review a change across two repositories** from their parent folder.
+
+> Use Delegate to have Antigravity review the last commit in both `api` and `web`. Attach both Git diffs. Look for cases where the client and server disagree. Keep the review read-only.
+
 **Continue a review** in the same conversation.
 
 > Send that same Claude reviewer a follow-up. I fixed the timeout. Ask it to check whether a cancelled request can still update the cache.

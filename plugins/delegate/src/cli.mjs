@@ -8,7 +8,7 @@ const help = `Agent Delegate · local coding agents
   delegate --version                      Print the Delegate version
   delegate doctor [agent]                 Check installation, login and worker flags
   delegate steering-login [status]       Sign in to Codex for live corrections or check login
-  delegate agents                         Check installed CLIs
+  delegate agents                         Check installed CLIs and read-only tools
   delegate run <agent> <task>             Run claude, codex, agy or opencode
   delegate list [--team NAME]             Show jobs in this project
   delegate handoff <team>                 Recover current turns and parent notes
@@ -33,6 +33,7 @@ Run options
   --mode MODE      read-only (default), workspace-write or worktree
   --criterion TEXT Acceptance criterion, repeat for each check
   --inspect ID     Review a completed implementation by job ID
+  --diff RANGE     Attach [REPO:]BASE..HEAD or [REPO:]working, repeat for each diff
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
 
@@ -41,6 +42,7 @@ on run, send or wait. Worker deadline defaults to 1800 seconds. Pass - to read
 the task from stdin. Add --json for structured output.
 
   delegate run claude --background --team api --role reviewer "Review routes.ts"
+  delegate run agy --diff HEAD~1..HEAD "Review this commit for regressions"
   git diff | delegate run codex -
   delegate run agy "Explain the caching policy in README.md"`
 
@@ -112,6 +114,7 @@ async function main() {
       policy: { type: 'string' },
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
+      diff: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
       steerable: { type: 'boolean' },
       'request-id': { type: 'string' },
@@ -158,7 +161,7 @@ async function main() {
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
     steer: ['request-id'],
-    run: [...strings, 'steerable', 'background', 'criterion'],
+    run: [...strings, 'steerable', 'background', 'criterion', 'diff'],
     recover: [],
     send: ['timeout', 'background', 'queue', 'durable']
   }
@@ -183,7 +186,7 @@ async function main() {
       }
       const version = row.agent + '  ' + row.version
       if (action === 'agents') {
-        console.log(version)
+        console.log(version + '  read-only tools: read, search' + (row.readOnly.shell ? ', sandboxed shell' : ''))
         continue
       }
       const flags = row.missingFlags?.length ? ' ' + row.missingFlags.join(' ') : ''
@@ -343,7 +346,7 @@ async function main() {
         break
       }
       if (action === 'send' && !task.trim()) throw Error('A follow-up task is required')
-      const options = { ...values, task, timeout, criteria: values.criterion }
+      const options = { ...values, task, timeout, criteria: values.criterion, diffs: values.diff }
       if (action === 'run') options.agent = id
       const job = await jobs.start(options, action === 'send' ? id : null)
       output = job

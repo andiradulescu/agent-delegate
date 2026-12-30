@@ -19,7 +19,10 @@ function installation(agent) {
 }
 
 export function catalog() {
-  return agents.map(installation)
+  return agents.map((agent) => ({
+    ...installation(agent),
+    readOnly: { read: true, search: true, shell: agent === 'codex' }
+  }))
 }
 
 function authentication(agent) {

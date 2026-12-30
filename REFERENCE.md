@@ -227,11 +227,24 @@ The linked checkout must still match the recorded clean delivery on its original
 
 Cleanup refuses locked worktrees, hidden index entries, local changes, untracked or ignored files and conflicting Delegate jobs. Stop external writers first. Delegate cannot lock out editors or other Git processes. It runs `git worktree remove` without force.
 
+## Attaching Git diffs
+
+Use a fresh read-only job when the reviewer needs the exact patch. Only Codex workers have a shell in read-only mode. Delegate runs Git locally and sends the selected patches to the worker in its task. Check the changes for sensitive material before sharing them with a provider.
+
+```sh
+delegate run claude --diff working "Review my tracked edits"
+delegate run agy --diff api:main..HEAD --diff web:HEAD~1..HEAD "Check the API contract"
+```
+
+In MCP, pass `diffs: ["api:main..HEAD", "web:HEAD~1..HEAD"]` to `spawn_agent`. Each repository must be the project root or a repository under it. Omit the prefix at the root. Use two commits, branches or tags separated by `..` for a direct comparison. Delegate resolves them when the job starts and includes the commit IDs with the patch. Use full IDs for a fixed baseline. `working` compares HEAD with the tracked working tree, including staged edits and excluding untracked files.
+
+An empty range, binary patch, invalid UTF-8 or Git output over Node's 1 MiB per-command buffer fails the job before the worker starts. OpenCode also excludes paths matching `*.env*`. For a narrower review, select the relevant changes yourself and supply them in the task. Use `inspect` separately for revision checks on a completed implementation.
+
 ## Commands
 
 | MCP tool | CLI | Purpose |
 | --- | --- | --- |
-| `list_agents` | `delegate agents` | Probe installed CLI versions |
+| `list_agents` | `delegate agents` | Check installed CLI versions and read-only tool access |
 | `spawn_agent` | `delegate run AGENT --background "task"` | Start a worker |
 | `team_handoff` | `delegate handoff TEAM` | Recover current turns, decisions and open questions |
 | `get_agent` | `delegate list` | List job summaries without answer text |

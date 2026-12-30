@@ -18,6 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { snapshot, changes, freshness } from '../plugins/delegate/src/revision.mjs'
+import { reviewTask } from '../plugins/delegate/src/review.mjs'
 
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'delegate-revision-'))
@@ -462,4 +463,50 @@ test('cleanup scans the full index beyond the child process output buffer', asyn
     async () => cleanupWorktree(cwd, tree, 'delegate/large', revision, false),
     /index contains/
   )
+})
+
+test('review supplies two pinned patches and excludes unrelated files and edits', async (t) => {
+  const { cwd, git, write } = repository(t)
+  const base = git('rev-parse', 'HEAD').toString().trim()
+  write('tracked', 'one')
+  git('commit', '-qam', 'One')
+  write('tracked', 'local edit')
+  mkdirSync(join(cwd, 'api'))
+  git('init', '-q', 'api')
+  write('api/example', 'second baseline')
+  git('-C', 'api', 'add', '.')
+  git('-C', 'api', 'commit', '-qm', 'API baseline')
+  write('api/example', 'two')
+  git('-C', 'api', 'commit', '-qam', 'Two')
+  git('config', 'diff.external', 'false')
+  const prompt = await reviewTask(cwd, ['HEAD~1..HEAD', 'api:HEAD~1..HEAD'], 'Review both.', 'agy')
+  assert.ok(prompt.includes(base))
+  assert.match(prompt, /Review both\.[\s\S]*\+one\n[\s\S]*api[\s\S]*\+two\n/)
+  assert.doesNotMatch(prompt, /local edit/)
+  assert.match(prompt, /Do not run commands/)
+  const working = await reviewTask(cwd, ['working'], 'Review.', 'claude')
+  assert.match(working, /-one\n[\s\S]*\+local edit/)
+})
+
+test('review rejects invalid or incomplete inputs before sending a patch', async (t) => {
+  const { cwd, write, git } = repository(t)
+  const outside = repository(t)
+  symlinkSync(outside.cwd, join(cwd, 'link'))
+  mkdirSync(join(cwd, 'nested'))
+  for (const spec of [
+    '../other:working', '/tmp:working', 'link:working', 'nested:working',
+    'HEAD...HEAD', '--help..HEAD', 'HEAD..', 'missing..HEAD', 'HEAD..HEAD', 'working'
+  ])
+    await assert.rejects(reviewTask(cwd, [spec], 'Review.', 'agy'), /diff|repository|commit|changes/i)
+  write('tracked', Buffer.from([0, 1, 2]))
+  await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /binary/i)
+  write('tracked', Buffer.from([0xff, 0xff]))
+  await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /non-UTF-8/)
+  // Node's execFile buffer is 1 MiB. The patch header pushes this file over the limit.
+  write('tracked', 'x'.repeat(1024 * 1024))
+  await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /smaller review/)
+  write('tracked', 'changed')
+  write('.env.local', 'private')
+  git('add', '.env.local')
+  await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'opencode'), /OpenCode/)
 })

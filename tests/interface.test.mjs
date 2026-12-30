@@ -22,6 +22,8 @@ test('CLI validates usage before launching workers', (t) => {
   const run = fixture(t)
   assert.match(run('cli', ['--help']).stdout, /delegate send/)
   for (const [args, expected] of [
+    [['run', 'agy', '--diff', 'working', '--mode', 'workspace-write', 'test'], /fresh read-only/],
+    [['run', 'agy', '--diff', 'working', '--inspect', 'abc', 'test'], /fresh read-only/],
     [['run', 'agy', '--steerable', 'test'], /read-only Codex/],
     [['run', 'codex', '--mode', 'workspace-write', '--steerable', 'test'], /read-only Codex/],
     [['steer', 'missing', 'test'], /Unknown job/],
@@ -82,6 +84,7 @@ test('stdio MCP negotiates tools, validates arguments and suppresses recursion',
     .map(JSON.parse)
     .sort((a, b) => a.id - b.id)
   assert.equal(rows[0].result.protocolVersion, '2025-06-18')
+  assert.equal(rows[1].result.tools.find((t) => t.name === 'spawn_agent').inputSchema.properties.diffs.type, 'array')
   assert.deepEqual(
     rows[1].result.tools.map((t) => t.name),
     [
@@ -351,4 +354,22 @@ test('a missing plugin worker refuses launch before spending a team turn', async
   assert.match(result.stderr, /restart/i)
   assert.equal(result.status, 1)
   assert.equal(JSON.parse(cli('handoff', 'upgrade', '--json').stdout).budget.turns, 0)
+})
+
+test('parents can see which read-only agents can run Git', (t) => {
+  const run = fixture(t)
+  const rows = JSON.parse(run('cli', ['agents', '--json']).stdout)
+  assert.deepEqual(rows.map((row) => [row.agent, row.readOnly.shell]), [
+    ['claude', false], ['agy', false], ['codex', true], ['opencode', false]
+  ])
+})
+
+test('repeated CLI diff options reach the supervisor without launching an agent on a bad range', (t) => {
+  const run = fixture(t)
+  const result = run('cli', ['run', 'agy', '--json', '--diff', 'working', '--diff', 'api:HEAD~1..HEAD', 'test'])
+  assert.equal(result.status, 1)
+  const job = JSON.parse(result.stdout)
+  assert.deepEqual(job.diffs, ['working', 'api:HEAD~1..HEAD'])
+  assert.match(job.error, /Cannot prepare diff/)
+  assert.equal(job.event, null)
 })
