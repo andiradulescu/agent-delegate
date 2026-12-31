@@ -2,7 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
-import { checkDiffs, reviewTask } from './review.mjs'
+import { checkDiffs, reviewTask, validateDiffs } from './review.mjs'
 import {
   baseline,
   cleanupWorktree,
@@ -354,8 +354,7 @@ export async function start(
   if (diffs !== undefined) {
     if (parent || inspect || mode !== 'read-only')
       throw Error('Diff attachments require a fresh read-only job without inspect')
-    if (!Array.isArray(diffs) || !diffs.length || diffs.some((d) => typeof d !== 'string' || !d.trim()))
-      throw Error('Expected a nonempty list of Git diffs')
+    validateDiffs(diffs)
   }
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > Math.floor(0x7fffffff / 1000))
     throw Error('Invalid timeout in seconds')

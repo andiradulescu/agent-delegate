@@ -18,7 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { snapshot, changes, freshness } from '../plugins/delegate/src/revision.mjs'
-import { reviewTask } from '../plugins/delegate/src/review.mjs'
+import { checkDiffs, reviewTask } from '../plugins/delegate/src/review.mjs'
 
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'delegate-revision-'))
@@ -502,9 +502,6 @@ test('review rejects invalid or incomplete inputs before sending a patch', async
   await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /binary/i)
   write('tracked', Buffer.from([0xff, 0xff]))
   await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /non-UTF-8/)
-  // Node's execFile buffer is 1 MiB. The patch header pushes this file over the limit.
-  write('tracked', 'x'.repeat(1024 * 1024))
-  await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'agy'), /smaller review/)
   write('tracked', 'changed')
   write('.env.local', 'private')
   git('add', '.env.local')
@@ -551,4 +548,33 @@ test('diff results and waits recheck moving refs, fixed commits and tracked edit
   check('result', 'stale', ['stale', 'current', 'stale'])
   git('update-ref', '-d', 'HEAD')
   check('wait', 'unavailable', ['unavailable', 'current', 'unavailable'])
+})
+
+test('a patch larger than the default 1 MiB child process buffer arrives intact', async (t) => {
+  const { cwd, write } = repository(t)
+  const content = 'start-' + 'a'.repeat(1024 * 1024) + '-end'
+  write('tracked', content)
+  const { input } = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  assert.ok(input.includes('+' + content + '\n'))
+})
+
+test('a file selection is literal, complete and scoped to each patch', async (t) => {
+  const { cwd, write, git } = repository(t)
+  const files = ['a[1].js', 'name with space']
+  mkdirSync(join(cwd, 'dir'))
+  for (const name of [...files, 'a1.js', 'dir/hidden']) write(name, 'text for ' + name)
+  git('add', '.')
+  const selection = { range: 'working', files }
+  const { input, reviewedDiffs } = await reviewTask(cwd, [selection], 'Review.', 'agy')
+  for (const name of files) assert.ok(input.includes('text for ' + name))
+  assert.doesNotMatch(input, /a1\.js|hidden/)
+  const job = { cwd: realpathSync(cwd), reviewedDiffs, agent: 'agy' }
+  write('a1.js', 'unrelated')
+  await checkDiffs(job)
+  assert.equal(job.freshness, 'current')
+  write(files[0], 'changed')
+  await checkDiffs(job)
+  assert.equal(job.freshness, 'stale')
+  for (const file of ['dir', 'missing', ':(exclude)a1.js', '../file', '/file', '.', 'a1.js/..'])
+    await assert.rejects(reviewTask(cwd, [{ range: 'working', files: [files[0], file] }], 'Review.', 'agy'), /file/i)
 })

@@ -374,3 +374,23 @@ test('repeated CLI diff options reach the supervisor without launching an agent 
   assert.match(job.error, /Cannot prepare diff/)
   assert.equal(job.event, null)
 })
+
+test('file options belong to the preceding CLI diff and MCP rejects empty selections', (t) => {
+  const run = fixture(t)
+  const args = ['run', 'agy', '--json', '--diff', 'api:working', '--file', 'a', '--file=b', '--diff', 'web:working', 'test']
+  const result = run('cli', args)
+  const job = JSON.parse(result.stdout)
+  assert.deepEqual(job.diffs, [{ range: 'api:working', files: ['a', 'b'] }, 'web:working'])
+  assert.match(run('cli', ['run', 'agy', '--file', 'a', 'task']).stderr, /after --diff/)
+  const requests = [[], ['../outside'], ['contract.js']].map((files, id) => JSON.stringify({
+    jsonrpc: '2.0', id, method: 'tools/call',
+    params: { name: 'spawn_agent', arguments: {
+      cwd: process.cwd(), agent: 'agy', task: 'test', mode: id === 2 ? 'workspace-write' : 'read-only',
+      diffs: [{ range: 'working', files }]
+    } }
+  }))
+  const rows = run('mcp', [], requests.join('\n') + '\n').stdout.trim().split('\n').map(JSON.parse).sort((a, b) => a.id - b.id)
+  assert.equal(rows[0].result.isError, true)
+  assert.equal(rows[1].result.isError, true)
+  assert.match(rows[2].result.content[0].text, /fresh read-only/)
+})

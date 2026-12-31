@@ -240,7 +240,15 @@ In MCP, pass `diffs: ["api:main..HEAD", "web:HEAD~1..HEAD"]` to `spawn_agent`. E
 
 Read `reviewedDiffs` on a completed job to see each resolved `base` and `head`. For `working`, `head` is null and a fingerprint identifies the patch. Results, waits and wake deliveries recheck the original ranges, including on follow-ups. A moved ref or changed patch is `stale`. A missing repository or ref is `unavailable`. Fixed commit IDs remain current when the branch moves. Freshness covers only the requested comparisons. The CLI exits nonzero for stale or unavailable results. Use `--json` to see the historical answer.
 
-An empty range, binary patch, invalid UTF-8 or Git output over Node's 1 MiB per-command buffer fails the job before the worker starts. OpenCode also excludes paths matching `*.env*`. For a narrower review, select the relevant changes yourself and supply them in the task. Use `inspect` separately for revision checks on a completed implementation.
+To limit a patch, repeat `--file` after the corresponding `--diff`. Each path must name a changed file relative to that repository. Delegate treats names literally and rejects directories and missing changes. The selection limits the attached patch. The worker retains its normal read permissions.
+
+```sh
+delegate run agy --diff api:working --file src/routes.js --diff web:main..HEAD --file src/client.js "Check compatibility"
+```
+
+The equivalent MCP argument is `diffs: [{"range":"api:working","files":["src/routes.js"]},{"range":"web:main..HEAD","files":["src/client.js"]}]`.
+
+Delegate sends the complete selected patches in one prompt. Node's string capacity, available memory and the worker's context window still apply. Narrow the selection for very large changes. An empty range, binary patch or invalid UTF-8 fails before launch. OpenCode also excludes paths matching `*.env*`. Use `inspect` separately for revision checks on a completed implementation.
 
 ## Commands
 

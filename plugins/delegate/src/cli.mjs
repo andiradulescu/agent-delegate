@@ -34,6 +34,7 @@ Run options
   --criterion TEXT Acceptance criterion, repeat for each check
   --inspect ID     Review a completed implementation by job ID
   --diff RANGE     Attach [REPO:]BASE..HEAD or [REPO:]working, repeat for each diff
+  --file PATH      Limit the preceding diff to a changed file, repeat for more files
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
 
@@ -64,7 +65,11 @@ function display(job) {
     job.mode === 'worktree' ? job.cwd : null,
     job.freshness && 'Review revision: ' + job.freshness,
     job.reviewedDiffs
-      ?.map((d) => [d.spec, d.base + '..' + (d.head ?? 'working'), d.freshness].filter(Boolean).join('  '))
+      ?.map((d) =>
+        [d.range, d.base + '..' + (d.head ?? 'working'), d.files && JSON.stringify(d.files), d.freshness]
+          .filter(Boolean)
+          .join('  ')
+      )
       .join('\n'),
     job.revisionError,
     job.revision && 'Revision ' + job.revision.fingerprint,
@@ -105,19 +110,36 @@ function unsuccessful(job) {
   )
 }
 
+function diffOptions(tokens) {
+  const diffs = []
+  for (const { name, value } of tokens) {
+    if (name === 'diff') diffs.push(value)
+    if (name === 'file') {
+      if (!diffs.length) throw Error('Pass --file after --diff')
+      const last = diffs.length - 1
+      if (typeof diffs[last] === 'string') diffs[last] = { range: diffs[last], files: [] }
+      diffs[last].files.push(value)
+    }
+  }
+  return diffs.length ? diffs : undefined
+}
+
 async function main() {
   if (process.argv.length === 3 && process.argv[2] === '--version') return console.log(version)
   const entries = ['max-turns', 'max-tokens', 'note', 'decision', 'question', 'answer', 'to']
   const strings = ['model', 'effort', 'mode', 'timeout', 'team', 'role', 'inspect']
   const {
     values,
+    tokens,
     positionals: [action, id, ...rest]
   } = parseArgs({
+    tokens: true,
     options: {
       policy: { type: 'string' },
       subscription: { type: 'string' },
       criterion: { type: 'string', multiple: true },
       diff: { type: 'string', multiple: true },
+      file: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
       steerable: { type: 'boolean' },
       'request-id': { type: 'string' },
@@ -164,7 +186,7 @@ async function main() {
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
     steer: ['request-id'],
-    run: [...strings, 'steerable', 'background', 'criterion', 'diff'],
+    run: [...strings, 'steerable', 'background', 'criterion', 'diff', 'file'],
     recover: [],
     send: ['timeout', 'background', 'queue', 'durable']
   }
@@ -349,7 +371,7 @@ async function main() {
         break
       }
       if (action === 'send' && !task.trim()) throw Error('A follow-up task is required')
-      const options = { ...values, task, timeout, criteria: values.criterion, diffs: values.diff }
+      const options = { ...values, task, timeout, criteria: values.criterion, diffs: diffOptions(tokens) }
       if (action === 'run') options.agent = id
       const job = await jobs.start(options, action === 'send' ? id : null)
       output = job

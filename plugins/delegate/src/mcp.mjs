@@ -52,10 +52,20 @@ tool(
     task: string,
     diffs: {
       type: 'array',
-      items: string,
+      items: {
+        anyOf: [
+          string,
+          {
+            type: 'object',
+            properties: { range: string, files: { type: 'array', minItems: 1, items: string } },
+            required: ['range', 'files'],
+            additionalProperties: false
+          }
+        ]
+      },
       minItems: 1,
       description:
-        'Attach Git patches for a fresh read-only review without inspect. Use BASE..HEAD or working (tracked edits against HEAD). Prefix nested repositories with their relative paths, e.g. ["api:main..HEAD","ui:working"]. Share only authorized changes.'
+        'Attach patches for a fresh read-only review without inspect. Use BASE..HEAD or working (tracked edits against HEAD). For nested repositories use ["api:main..HEAD","ui:working"]. To select literal changed files use [{"range":"api:working","files":["src/app.js"]}]. Share only authorized changes.'
     },
     mode: { ...string, enum: ['read-only', 'workspace-write', 'worktree'] },
     steerable: {
@@ -213,6 +223,14 @@ function quote(value) {
 }
 
 function validate(schema, value) {
+  if (schema.anyOf) return schema.anyOf.some((choice) => validate(choice, value))
+  if (schema.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    if (!schema.required.every((key) => Object.hasOwn(value, key))) return false
+    return Object.entries(value).every(
+      ([key, v]) => Object.hasOwn(schema.properties, key) && validate(schema.properties[key], v)
+    )
+  }
   if (schema.type === 'boolean') return typeof value === 'boolean'
   if (schema.type === 'array')
     return Array.isArray(value) && value.length && value.every((v) => validate(schema.items, v))
