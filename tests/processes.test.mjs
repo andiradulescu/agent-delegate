@@ -41,3 +41,15 @@ test('cancellation and deadlines wait for a resistant process to stop', async ()
   assert.equal(child.signalCode, 'SIGKILL')
   assert.equal(processPresent(-child.pid), false)
 })
+
+test('a worker that exits before reading a large review cannot report success', async () => {
+  const child = spawn(
+    process.execPath,
+    ['-e', `process.stdout.write(JSON.stringify({
+      event: 'result', result: { status: 'SUCCESS', conversation_id: 'test', response: 'done' }
+    }) + '\\n')`],
+    { detached: true }
+  )
+  // Exceed the pipe capacity so the OS reports an incomplete write on exit.
+  await assert.rejects(runChild(child, 'x'.repeat(4 * 1024 * 1024)), /incomplete worker input/i)
+})

@@ -345,6 +345,8 @@ export async function runChild(child, input, { signal, progress, onSpawn, active
         String(state.error || diagnostic || 'Missing final response or session ID') + ' (exit ' + exit + ')'
       )
     }
+    if (!session && !child.stdin.writableFinished)
+      throw Error('Incomplete worker input. The worker closed stdin before the task was delivered.')
     return state
   } finally {
     session?.close()
