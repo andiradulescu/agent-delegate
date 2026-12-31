@@ -96,7 +96,7 @@ tool(
 )
 tool(
   'wait_agent',
-  'Wait up to timeout seconds for jobs. Defaults to 30 seconds. Check inspection freshness and each assessment status before accepting work.',
+  'Wait up to timeout seconds for jobs. Defaults to 30 seconds. Check freshness on reviewedDiffs and inspections and each assessment status before accepting work.',
   { cwd, ids: { type: 'array', items: string, minItems: 1 }, timeout: seconds },
   ['cwd', 'ids']
 )
@@ -285,16 +285,16 @@ async function call({ name, arguments: a = {}, _meta }, signal) {
       }
       if (a.event && (a.id || a.team)) throw Error('Pass event with cwd only')
       result = a.event
-        ? receive(root, a.event, parentThread(client, _meta))
+        ? await receive(root, a.event, parentThread(client, _meta))
         : a.id
-          ? get(a.id, root)
+          ? await get(a.id, root)
           : list(a.team, root)
       break
     case 'wait_agent':
       result = await wait(a.ids, a.timeout, signal, root)
       break
     case 'cancel_agent':
-      result = cancel(a.id, root)
+      result = await cancel(a.id, root)
       break
   }
   return { content: [{ type: 'text', text: JSON.stringify(result) }] }

@@ -63,6 +63,9 @@ function display(job) {
     title,
     job.mode === 'worktree' ? job.cwd : null,
     job.freshness && 'Review revision: ' + job.freshness,
+    job.reviewedDiffs
+      ?.map((d) => [d.spec, d.base + '..' + (d.head ?? 'working'), d.freshness].filter(Boolean).join('  '))
+      .join('\n'),
     job.revisionError,
     job.revision && 'Revision ' + job.revision.fingerprint,
     job.changedPaths?.length && 'Changed paths ' + JSON.stringify(job.changedPaths),
@@ -317,13 +320,13 @@ async function main() {
       }
       break
     case 'result':
-      output = jobs.get(id)
+      output = await jobs.get(id)
       break
     case 'recover':
       output = await jobs.recoverQueue(id)
       break
     case 'cancel':
-      output = jobs.cancel(id)
+      output = await jobs.cancel(id)
       break
     case 'watch': {
       const ids = [id, ...rest]

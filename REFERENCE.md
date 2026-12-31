@@ -238,6 +238,8 @@ delegate run agy --diff api:main..HEAD --diff web:HEAD~1..HEAD "Check the API co
 
 In MCP, pass `diffs: ["api:main..HEAD", "web:HEAD~1..HEAD"]` to `spawn_agent`. Each repository must be the project root or a repository under it. Omit the prefix at the root. Use two commits, branches or tags separated by `..` for a direct comparison. Delegate resolves them when the job starts and includes the commit IDs with the patch. Use full IDs for a fixed baseline. `working` compares HEAD with the tracked working tree, including staged edits and excluding untracked files.
 
+Read `reviewedDiffs` on a completed job to see each resolved `base` and `head`. For `working`, `head` is null and a fingerprint identifies the patch. Results, waits and wake deliveries recheck the original ranges, including on follow-ups. A moved ref or changed patch is `stale`. A missing repository or ref is `unavailable`. Fixed commit IDs remain current when the branch moves. Freshness covers only the requested comparisons. The CLI exits nonzero for stale or unavailable results. Use `--json` to see the historical answer.
+
 An empty range, binary patch, invalid UTF-8 or Git output over Node's 1 MiB per-command buffer fails the job before the worker starts. OpenCode also excludes paths matching `*.env*`. For a narrower review, select the relevant changes yourself and supply them in the task. Use `inspect` separately for revision checks on a completed implementation.
 
 ## Commands

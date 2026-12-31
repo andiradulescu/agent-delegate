@@ -2,7 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
-import { reviewTask } from './review.mjs'
+import { checkDiffs, reviewTask } from './review.mjs'
 import {
   baseline,
   cleanupWorktree,
@@ -119,8 +119,9 @@ function unpack(row) {
   }
 }
 
-function checked(job) {
+async function checked(job) {
   if (job.status === 'running') job.latest = latest(db, job.id)
+  if (job.status === 'completed' && job.reviewedDiffs) await checkDiffs(job)
   if (job.inspect && job.status === 'completed') {
     job.freshness = freshness(job.cwd, job.revision)
     if (!job.needsAnswer && job.freshness === 'current' && job.role === 'verifier' && job.criteria)
@@ -364,7 +365,7 @@ export async function start(
     steeringSession,
     session
   if (parent) {
-    const prior = get(parent, root)
+    const prior = lookup(parent, root)
     if (queue) {
       if (prior.needsAnswer) throw Error('Answer the worker question with an explicit follow-up')
       if (prior.status === 'queued' && prior.queue) throw Error('Cannot chain queued follow-ups')
@@ -378,7 +379,7 @@ export async function start(
     if (queue) session = undefined
   }
   if (inspect) {
-    const source = get(inspect, root)
+    const source = lookup(inspect, root)
     if (source.needsAnswer) throw Error('Answer the developer question before inspection')
     if (
       mode !== 'read-only' ||
@@ -475,7 +476,7 @@ export async function start(
 
 export async function recoverQueue(id, root = current) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
-  const job = get(id, root)
+  const job = lookup(id, root)
   requireWorker()
   const env = environment(job.agent, process.env, true)
   const reserved = db
@@ -535,7 +536,7 @@ export function steer(id, task, requestId, root = current, signal) {
 }
 
 export function cancel(id, root = current) {
-  get(id, root)
+  lookup(id, root)
   const { changes } = db.prepare(
     `UPDATE jobs SET status=CASE WHEN status='queued' AND id IN (SELECT job FROM pending_tasks) THEN 'cancelled' ELSE 'cancelling' END,
     event=CASE WHEN event='queue-interrupted' THEN NULL ELSE event END,
@@ -555,7 +556,10 @@ export async function wait(ids, seconds = 30, signal, root = current) {
   const deadline = Date.now() + seconds * 1000
   while (true) {
     const jobs = ids.map((id) => lookup(id, root))
-    if (Date.now() >= deadline || jobs.every((job) => !active.includes(job.status))) return jobs.map(checked)
+    if (Date.now() >= deadline || jobs.every((job) => !active.includes(job.status))) {
+      for (const job of jobs) await checked(job)
+      return jobs
+    }
     await sleep(pollMs, undefined, { signal })
   }
 }
@@ -570,7 +574,7 @@ export async function supervise(id, task) {
         const prior = lookup(job.parent, current)
         if (!active.includes(prior.status)) {
           if (prior.status === 'cancelled') {
-            cancel(id)
+            await cancel(id)
             break
           }
           if (prior.status !== 'completed') throw Error('Previous turn did not complete successfully')
@@ -618,7 +622,7 @@ export async function supervise(id, task) {
     return
   }
   if (!claimed.changes) {
-    if (get(id).status === 'cancelling') update(id, 'cancelled', {})
+    if (lookup(id, current).status === 'cancelling') update(id, 'cancelled', {})
     return
   }
   const controller = new AbortController()
@@ -645,7 +649,12 @@ export async function supervise(id, task) {
       })
     }
     if (job.inspect) requireCurrent(job.cwd, job.revision)
-    if (job.diffs) task = await reviewTask(job.cwd, job.diffs, task, job.agent, controller.signal)
+    let reviewedDiffs
+    if (job.diffs) {
+      const review = await reviewTask(job.cwd, job.diffs, task, job.agent, controller.signal)
+      task = review.input
+      reviewedDiffs = review.reviewedDiffs
+    } else if (job.parent) reviewedDiffs = lookup(job.parent, current).reviewedDiffs
     const before = job.mode === 'read-only' ? null : baseline(job.cwd)
     // Integration needs the starting commit even if this turn is interrupted and later resumed.
     if (job.mode === 'worktree' && !job.parent && before.revision)
@@ -683,6 +692,7 @@ export async function supervise(id, task) {
     })
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     if (before) Object.assign(answer, delivery(job.cwd, before))
+    if (reviewedDiffs) answer.reviewedDiffs = reviewedDiffs
     if (job.team && /^DELEGATE_QUESTION:[ \t]+\S[^\r\n]*$/.test(answer.result.trim()))
       answer.needsAnswer = true
     update(id, 'completed', answer)
@@ -725,10 +735,12 @@ export async function listen(id, signal) {
   }
 }
 
-export function receive(root, id, thread) {
+export async function receive(root, id, thread) {
   const ids = acknowledge(db, root, id, thread)
   if (!ids.length) return { event: id, duplicate: true }
-  return { event: id, jobs: ids.map((job) => get(job, root)) }
+  const jobs = []
+  for (const job of ids) jobs.push(await get(job, root))
+  return { event: id, jobs }
 }
 
 // Reconcile missed worker exits while a Codex parent is still connected.

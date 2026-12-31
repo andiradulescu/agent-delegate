@@ -479,12 +479,12 @@ test('review supplies two pinned patches and excludes unrelated files and edits'
   write('api/example', 'two')
   git('-C', 'api', 'commit', '-qam', 'Two')
   git('config', 'diff.external', 'false')
-  const prompt = await reviewTask(cwd, ['HEAD~1..HEAD', 'api:HEAD~1..HEAD'], 'Review both.', 'agy')
+  const { input: prompt } = await reviewTask(cwd, ['HEAD~1..HEAD', 'api:HEAD~1..HEAD'], 'Review both.', 'agy')
   assert.ok(prompt.includes(base))
   assert.match(prompt, /Review both\.[\s\S]*\+one\n[\s\S]*api[\s\S]*\+two\n/)
   assert.doesNotMatch(prompt, /local edit/)
   assert.match(prompt, /Do not run commands/)
-  const working = await reviewTask(cwd, ['working'], 'Review.', 'claude')
+  const { input: working } = await reviewTask(cwd, ['working'], 'Review.', 'claude')
   assert.match(working, /-one\n[\s\S]*\+local edit/)
 })
 
@@ -509,4 +509,46 @@ test('review rejects invalid or incomplete inputs before sending a patch', async
   write('.env.local', 'private')
   git('add', '.env.local')
   await assert.rejects(reviewTask(cwd, ['working'], 'Review.', 'opencode'), /OpenCode/)
+})
+
+test('diff results and waits recheck moving refs, fixed commits and tracked edits independently', async (t) => {
+  const { cwd, git, write } = repository(t)
+  const home = mkdtempSync(join(tmpdir(), 'delegate-diff-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const cli = (...args) =>
+    spawnSync(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), ...args, '--json'], {
+      cwd, env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8'
+    })
+  const root = realpathSync(cwd)
+  const base = git('rev-parse', 'HEAD').toString().trim()
+  write('tracked', 'committed')
+  git('commit', '-qam', 'Commit')
+  const head = git('rev-parse', 'HEAD').toString().trim()
+  write('tracked', 'dirty')
+  const diffs = ['HEAD~1..HEAD', base + '..' + head, 'working']
+  const { reviewedDiffs } = await reviewTask(root, diffs, 'Review.', 'agy')
+  assert.deepEqual(reviewedDiffs.map((d) => [d.base, d.head]), [[base, head], [base, head], [head, null]])
+  assert.equal(cli('list').status, 0)
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  db.prepare("INSERT INTO jobs VALUES (?,?,?,'completed',1,1,1,NULL,?,NULL)").run(
+    'review', root, JSON.stringify({ cwd: root, agent: 'agy', diffs }), JSON.stringify({ reviewedDiffs, result: 'done' })
+  )
+  db.close()
+  function check(action, overall, expected) {
+    const row = cli(action, 'review')
+    const result = JSON.parse(row.stdout)
+    const job = action === 'wait' ? result[0] : result
+    assert.equal(job.freshness, overall)
+    assert.deepEqual(job.reviewedDiffs.map((d) => d.freshness), expected)
+    assert.equal(row.status, overall === 'current' ? 0 : 1)
+  }
+  check('result', 'current', ['current', 'current', 'current'])
+  write('tracked', 'different')
+  check('wait', 'stale', ['current', 'current', 'stale'])
+  write('tracked', 'committed')
+  check('result', 'stale', ['current', 'current', 'stale'])
+  git('commit', '--allow-empty', '-qm', 'Moved')
+  check('result', 'stale', ['stale', 'current', 'stale'])
+  git('update-ref', '-d', 'HEAD')
+  check('wait', 'unavailable', ['unavailable', 'current', 'unavailable'])
 })

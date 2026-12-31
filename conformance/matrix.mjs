@@ -71,7 +71,7 @@ function invocation(agent, prompt) {
   ]
 }
 
-function check(host) {
+async function check(host) {
   const team = 'matrix-' + host + '-' + randomUUID()
   const jobs = participants
     .filter((agent) => agent !== host)
@@ -119,7 +119,7 @@ function check(host) {
       row?.status === 'completed' &&
       row.mode === job.mode &&
       row.model === job.model &&
-      get(row.id).result?.trim() === token &&
+      (await get(row.id)).result?.trim() === token &&
       answer.includes(row.id) &&
       answer.includes(token)
     console.log(
@@ -139,4 +139,4 @@ function check(host) {
     throw Error('Matrix worker still active. Inspect delegate list --team ' + team)
 }
 
-for (const host of parent ? [parent] : participants) check(host)
+for (const host of parent ? [parent] : participants) await check(host)
