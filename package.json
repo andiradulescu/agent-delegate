@@ -1,6 +1,6 @@
 {
   "name": "agent-delegate",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Run local Claude Code, Codex, Antigravity and OpenCode agents for reviews, implementation and verification.",
   "author": {
     "name": "Andrei Radulescu",
