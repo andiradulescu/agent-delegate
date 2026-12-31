@@ -2,7 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
-import { checkDiffs, reviewTask, validateDiffs } from './review.mjs'
+import { checkDiffs, reviewTask, validateDiffs, withReviewPages } from './review.mjs'
 import {
   baseline,
   cleanupWorktree,
@@ -648,11 +648,13 @@ export async function supervise(id, task) {
       })
     }
     if (job.inspect) requireCurrent(job.cwd, job.revision)
-    let reviewedDiffs
+    let reviewedDiffs,
+      pages
     if (job.diffs) {
       const review = await reviewTask(job.cwd, job.diffs, task, job.agent, controller.signal)
       task = review.input
       reviewedDiffs = review.reviewedDiffs
+      pages = review.pages
     } else if (job.parent) reviewedDiffs = lookup(job.parent, current).reviewedDiffs
     const before = job.mode === 'read-only' ? null : baseline(job.cwd)
     // Integration needs the starting commit even if this turn is interrupted and later resumed.
@@ -683,12 +685,24 @@ export async function supervise(id, task) {
         .run(pid, Date.now(), id, process.pid)
       if (!result.changes) throw Error('Worker no longer owns this job')
     }
-    const answer = await execute(job, task, {
+    const callbacks = {
       signal: controller.signal,
       progress,
       onSpawn,
       active: () => !controller.signal.aborted && !cancelled()
-    })
+    }
+    const answer = pages
+      ? await withReviewPages(pages, (directory, instruction, observe) =>
+          execute(job, task + '\n\n' + instruction, {
+            ...callbacks,
+            reviewDirectory: directory,
+            progress(event, session, raw) {
+              observe(raw.step_update)
+              progress(event, session, raw)
+            }
+          })
+        )
+      : await execute(job, task, callbacks)
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     if (before) Object.assign(answer, delivery(job.cwd, before))
     if (reviewedDiffs) answer.reviewedDiffs = reviewedDiffs

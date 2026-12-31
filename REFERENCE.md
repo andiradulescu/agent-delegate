@@ -248,7 +248,9 @@ delegate run agy --diff api:working --file src/routes.js --diff web:main..HEAD -
 
 The equivalent MCP argument is `diffs: [{"range":"api:working","files":["src/routes.js"]},{"range":"web:main..HEAD","files":["src/client.js"]}]`.
 
-Delegate sends the complete selected patches in one prompt. Node's string capacity, available memory and the worker's context window still apply. Narrow the selection for very large changes. An empty range, binary patch or invalid UTF-8 fails before launch. OpenCode also excludes paths matching `*.env*`. Use `inspect` separately for revision checks on a completed implementation.
+Delegate normally sends selected patches inline. A live AGY 1.6.7 test exposed only 191,583 bytes of a larger prompt to the model. Above that measured size Delegate gives AGY a private temporary directory with numbered patch files using its session-only `--add-dir` option. Each file fits AGY's 46,080-byte read limit. Allow the reviewer to use `read_file` for these pages. Delegate requires a completed full-file read of every page and removes the directory after the run. An abrupt supervisor exit can leave temporary files behind. Native clients and providers may retain session content.
+
+Successful delivery cannot establish how much the model considered. Node's string capacity, available memory and the worker's context window still apply. Narrow the selection for very large changes. An empty range, binary patch or invalid UTF-8 fails before launch. OpenCode also excludes paths matching `*.env*`. Use `inspect` separately for revision checks on a completed implementation.
 
 ## Commands
 

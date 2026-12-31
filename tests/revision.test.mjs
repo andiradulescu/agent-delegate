@@ -18,7 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { snapshot, changes, freshness } from '../plugins/delegate/src/revision.mjs'
-import { checkDiffs, reviewTask } from '../plugins/delegate/src/review.mjs'
+import { checkDiffs, reviewTask, withReviewPages } from '../plugins/delegate/src/review.mjs'
 
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'delegate-revision-'))
@@ -554,8 +554,10 @@ test('a patch larger than the default 1 MiB child process buffer arrives intact'
   const { cwd, write } = repository(t)
   const content = 'start-' + 'a'.repeat(1024 * 1024) + '-end'
   write('tracked', content)
-  const { input } = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  const { input } = await reviewTask(cwd, ['working'], 'Review.', 'claude')
   assert.ok(input.includes('+' + content + '\n'))
+  const { pages } = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  assert.ok(pages.join('').includes('+' + content + '\n'))
 })
 
 test('a file selection is literal, complete and scoped to each patch', async (t) => {
@@ -577,4 +579,23 @@ test('a file selection is literal, complete and scoped to each patch', async (t)
   assert.equal(job.freshness, 'stale')
   for (const file of ['dir', 'missing', ':(exclude)a1.js', '../file', '/file', '.', 'a1.js/..'])
     await assert.rejects(reviewTask(cwd, [{ range: 'working', files: [files[0], file] }], 'Review.', 'agy'), /file/i)
+})
+
+test('large AGY reviews require complete private file reads and remove the pages after use', async (t) => {
+  const { cwd, write } = repository(t)
+  write('tracked', '€'.repeat(100000))
+  const review = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  assert.ok(review.pages?.length > 1)
+  assert.ok(review.pages.every((page) => Buffer.byteLength(page) <= 46080))
+  assert.ok(review.pages.join('').includes('€'.repeat(100000)))
+  assert.ok(!review.input.includes('€'))
+  let directory
+  await assert.rejects(withReviewPages(review.pages, async (dir, instruction, observe) => {
+    directory = dir
+    const path = join(dir, '1.patch')
+    assert.ok(instruction.includes(path))
+    assert.equal(readFileSync(path, 'utf8'), review.pages[0])
+    observe({ state: 'DONE', tool_name: 'read_file', tool_info: { parameters: { Path: path, EndLine: 1 } } })
+  }), new RegExp('missed ' + review.pages.length + ' of'))
+  assert.ok(!existsSync(directory))
 })
