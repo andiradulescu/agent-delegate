@@ -89,12 +89,23 @@ test('OpenCode preflight rejects missing agents and permission overrides', async
     ['read', 'glob', 'grep'].map(allow)
   )
   for (const mode of ['workspace-write', 'worktree']) {
-    assert.deepEqual(
-      workerPermissions(mode).filter((r) => r.effect === 'allow'),
-      ['read', 'glob', 'grep', 'edit'].map(allow)
+    const writeRules = workerPermissions(mode, '/project root')
+    assert.deepEqual(writeRules, [
+      { action: '*', resource: '*', effect: 'deny' },
+      ...['read', 'glob', 'grep', 'edit'].map(allow),
+      { action: 'read', resource: '*.env*', effect: 'deny' },
+      { action: 'edit', resource: '/*', effect: 'deny' },
+      { action: 'edit', resource: '../*', effect: 'deny' },
+      { action: 'edit', resource: '/project root/*', effect: 'allow' }
+    ])
+    for (const root of ['/', '/path*', '/path?', '/path\\other'])
+      assert.throws(() => workerPermissions(mode, root), /project path/)
+    assert.throws(
+      () => checkPermissions([{ ...record, permissions: writeRules }], rules),
+      /permissions/
     )
     assert.throws(
-      () => checkPermissions([{ ...record, permissions: workerPermissions(mode) }], rules),
+      () => checkPermissions([{ ...record, permissions: writeRules }], workerPermissions(mode, '/other')),
       /permissions/
     )
   }

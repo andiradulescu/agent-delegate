@@ -20,15 +20,26 @@ export function openCodeArgs({ model, effort, session }) {
   return args
 }
 
-export function workerPermissions(mode) {
+export function workerPermissions(mode, cwd) {
   const actions = ['read', 'glob', 'grep']
-  if (mode === 'workspace-write' || mode === 'worktree') actions.push('edit')
-  return [
+  const write = mode === 'workspace-write' || mode === 'worktree'
+  if (write) actions.push('edit')
+  const rules = [
     { action: '*', resource: '*', effect: 'deny' },
     ...actions.map((action) => ({ action, resource: '*', effect: 'allow' })),
     { action: 'read', resource: '*.env*', effect: 'deny' },
     { action: 'edit', resource: '/*', effect: 'deny' }
   ]
+  if (write) {
+    // OpenCode matches relative resources and absolute aliases together. The last matching rule wins.
+    if (!cwd?.startsWith('/') || cwd === '/' || /[*?\\]/.test(cwd))
+      throw Error('OpenCode cannot safely scope edits to this project path')
+    rules.push(
+      { action: 'edit', resource: '../*', effect: 'deny' },
+      { action: 'edit', resource: cwd + '/*', effect: 'allow' }
+    )
+  }
+  return rules
 }
 
 export function checkPermissions(agents, permissions) {
@@ -57,7 +68,7 @@ export function checkSession(data, session, cwd) {
 
 // Use the native credential and session store, but never the interactive server or its plugin config.
 export async function withOpenCode({ mode, cwd, session }, env, signal, launch) {
-  const permissions = workerPermissions(mode)
+  const permissions = workerPermissions(mode, realpathSync(cwd))
   const config = mkdtempSync(join(tmpdir(), 'delegate-opencode-'))
   try {
     Object.assign(env, {

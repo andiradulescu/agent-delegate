@@ -348,7 +348,9 @@ Codex workers set `approval_policy="never"` and select the user as reviewer on e
 
 AGY workers request review for commands and use `accept-edits` for implementation. Headless workers cannot answer permission prompts. Agent Delegate marks a turn as failed if Claude, AGY or OpenCode reports denied actions, even when the CLI exits successfully. Check the checkout for partial edits before retrying.
 
-OpenCode workers run in standalone mode with an isolated configuration and the native credential and session store. Delegate verifies the worker's permission rules before sending the prompt. Write modes add native edits. The policy denies shell commands, external directories, MCP and nested delegation. These rules operate at the tool level. They provide no OS sandbox. Assign test execution and commits to the parent or another authorized worker. Project and personal OpenCode settings such as custom provider definitions may be unavailable.
+OpenCode workers run in standalone mode with an isolated configuration and the native credential and session store. Delegate verifies the worker's permission rules before sending the prompt. Write modes allow native edits in the checkout. OpenCode interprets `*`, `?` and backslashes as pattern syntax, so Delegate refuses write mode when the checkout path contains those characters or is the filesystem root.
+
+The policy denies shell commands, external directories, MCP and nested delegation. These rules operate at the tool level. They provide no OS sandbox. Assign test execution and commits to the parent or another authorized worker. Project and personal OpenCode settings such as custom provider definitions may be unavailable.
 
 A worker's effective access depends on native file tools, shell restrictions and host approval policies. Use the [live permission checks](conformance/README.md) to measure access on your installation before relying on a mode.
 
