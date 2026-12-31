@@ -359,6 +359,7 @@ test('a missing plugin worker refuses launch before spending a team turn', async
 test('parents can see which read-only agents can run Git', (t) => {
   const run = fixture(t)
   const rows = JSON.parse(run('cli', ['agents', '--json']).stdout)
+  assert.match(rows.find((row) => row.agent === 'agy').readOnly.gitReview, /diffs.*HEAD~1\.\.HEAD/)
   assert.deepEqual(rows.map((row) => [row.agent, row.readOnly.shell]), [
     ['claude', false], ['agy', false], ['codex', true], ['opencode', false]
   ])

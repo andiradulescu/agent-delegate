@@ -21,7 +21,13 @@ function installation(agent) {
 export function catalog() {
   return agents.map((agent) => ({
     ...installation(agent),
-    readOnly: { read: true, search: true, shell: agent === 'codex' }
+    readOnly: {
+      read: true,
+      search: true,
+      shell: agent === 'codex',
+      gitReview: agent === 'codex' ? undefined :
+        'Cannot run Git. Pass diffs to spawn_agent for commit reviews. For the last commit use ["HEAD~1..HEAD"]. For one review across repositories use one job with ["api:HEAD~1..HEAD","web:HEAD~1..HEAD"].'
+    }
   }))
 }
 

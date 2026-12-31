@@ -45,7 +45,7 @@ function tool(name, description, properties = {}, required = []) {
 tool('list_agents', 'Check installed CLIs, versions and read-only tool access before assigning work.')
 tool(
   'spawn_agent',
-  'Start a background worker. Default read-only. Only Codex has a shell in read-only mode. Attach diffs for Git reviews. Only use write modes with explicit user authorization.',
+  'Start a background worker. Default read-only. Only Codex has a shell in read-only mode. For one review across repositories, attach all requested diffs in one call. Only use write modes with explicit user authorization.',
   {
     cwd,
     agent: { ...string, enum: agents },
