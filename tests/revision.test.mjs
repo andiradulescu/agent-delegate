@@ -18,7 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { snapshot, changes, freshness } from '../plugins/delegate/src/revision.mjs'
-import { checkDiffs, reviewTask, withReviewPages } from '../plugins/delegate/src/review.mjs'
+import { checkDiffs, paginate, requireInline, reviewTask, withPages } from '../plugins/delegate/src/review.mjs'
 
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'delegate-revision-'))
@@ -556,7 +556,8 @@ test('a patch larger than the default 1 MiB child process buffer arrives intact'
   write('tracked', content)
   const { input } = await reviewTask(cwd, ['working'], 'Review.', 'claude')
   assert.ok(input.includes('+' + content + '\n'))
-  const { pages } = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  const review = await reviewTask(cwd, ['working'], 'Review.', 'agy')
+  const { pages } = paginate({ agent: 'agy' }, review.input, review.instructions)
   assert.ok(pages.join('').includes('+' + content + '\n'))
 })
 
@@ -585,17 +586,42 @@ test('large AGY reviews require complete private file reads and remove the pages
   const { cwd, write } = repository(t)
   write('tracked', '€'.repeat(100000))
   const review = await reviewTask(cwd, ['working'], 'Review.', 'agy')
-  assert.ok(review.pages?.length > 1)
-  assert.ok(review.pages.every((page) => Buffer.byteLength(page) <= 46080))
-  assert.ok(review.pages.join('').includes('€'.repeat(100000)))
-  assert.ok(!review.input.includes('€'))
+  const { input, pages } = paginate({ agent: 'agy' }, review.input, review.instructions)
+  assert.ok(pages.length > 1)
+  assert.ok(pages.every((page) => Buffer.byteLength(page) <= 46080))
+  assert.ok(pages.join('').includes('€'.repeat(100000)))
+  assert.ok(input.startsWith('Review.') && !input.includes('€'))
   let directory
-  await assert.rejects(withReviewPages(review.pages, async (dir, instruction, observe) => {
+  await assert.rejects(withPages(pages, async (dir, instruction, observe) => {
     directory = dir
-    const path = join(dir, '1.patch')
+    const path = join(dir, '1.txt')
     assert.ok(instruction.includes(path))
-    assert.equal(readFileSync(path, 'utf8'), review.pages[0])
+    assert.equal(readFileSync(path, 'utf8'), pages[0])
     observe({ state: 'DONE', tool_name: 'read_file', tool_info: { parameters: { Path: path, EndLine: 1 } } })
-  }), new RegExp('missed ' + review.pages.length + ' of'))
+  }), new RegExp('missed ' + pages.length + ' of'))
   assert.ok(!existsSync(directory))
+})
+
+test('an AGY task above the inline limit is paged whole and other agents receive it unchanged', () => {
+  // The limit covers the complete prompt, including criteria appended to the task.
+  const limit = 191583
+  const task = 'first ' + 'a'.repeat(limit - 10) + ' last'
+  assert.deepEqual(paginate({ agent: 'claude' }, task), { input: task })
+  const exact = 'x'.repeat(limit)
+  assert.deepEqual(paginate({ agent: 'agy' }, exact), { input: exact })
+  assert.ok(paginate({ agent: 'agy', criteria: ['one'] }, exact).pages)
+  const paged = paginate({ agent: 'agy' }, task)
+  assert.equal(paged.pages.join(''), task)
+  assert.ok(!paged.input.includes('aaaa'))
+  // Long instructions beside a patch must not stay inline above the limit either.
+  const both = paginate({ agent: 'agy' }, task + '\n\npatch', task)
+  assert.equal(both.pages.join(''), task + '\n\npatch')
+})
+
+test('an inline AGY prompt above the limit fails instead of being cut', () => {
+  const criteria = ['x'.repeat(191583)]
+  const { input } = paginate({ agent: 'agy', criteria }, 'task')
+  assert.throws(() => requireInline({ agent: 'agy', criteria }, input), /AGY/)
+  requireInline({ agent: 'agy' }, 'x'.repeat(191583))
+  requireInline({ agent: 'claude', criteria }, 'task')
 })

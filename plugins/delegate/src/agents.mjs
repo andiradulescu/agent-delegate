@@ -207,11 +207,11 @@ function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, { signal, progress, onSpawn, active, reviewDirectory } = {}) {
+export async function execute(options, task, { signal, progress, onSpawn, active, pageDirectory } = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const { args, input } = invocation(options, task)
-  if (reviewDirectory && options.agent === 'agy') args.push('--add-dir', reviewDirectory)
+  if (pageDirectory && options.agent === 'agy') args.push('--add-dir', pageDirectory)
   const env = environment(options.agent)
   env.DELEGATE_CHILD = '1'
   if (options.steerable || options.steeringSession) env.CODEX_HOME = steeringHome()

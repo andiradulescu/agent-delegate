@@ -2,7 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
-import { checkDiffs, reviewTask, validateDiffs, withReviewPages } from './review.mjs'
+import { checkDiffs, paginate, requireInline, reviewTask, validateDiffs, withPages } from './review.mjs'
 import {
   baseline,
   cleanupWorktree,
@@ -648,13 +648,12 @@ export async function supervise(id, task) {
       })
     }
     if (job.inspect) requireCurrent(job.cwd, job.revision)
-    let reviewedDiffs,
-      pages
+    let reviewedDiffs, instructions
     if (job.diffs) {
       const review = await reviewTask(job.cwd, job.diffs, task, job.agent, controller.signal)
       task = review.input
       reviewedDiffs = review.reviewedDiffs
-      pages = review.pages
+      instructions = review.instructions
     } else if (job.parent) reviewedDiffs = lookup(job.parent, current).reviewedDiffs
     const before = job.mode === 'read-only' ? null : baseline(job.cwd)
     // Integration needs the starting commit even if this turn is interrupted and later resumed.
@@ -691,18 +690,21 @@ export async function supervise(id, task) {
       onSpawn,
       active: () => !controller.signal.aborted && !cancelled()
     }
+    const { input, pages } = paginate(job, task, instructions)
     const answer = pages
-      ? await withReviewPages(pages, (directory, instruction, observe) =>
-          execute(job, task + '\n\n' + instruction, {
+      ? await withPages(pages, (directory, instruction, observe) => {
+          const prompt = input + '\n\n' + instruction
+          requireInline(job, prompt)
+          return execute(job, prompt, {
             ...callbacks,
-            reviewDirectory: directory,
+            pageDirectory: directory,
             progress(event, session, raw) {
               observe(raw.step_update)
               progress(event, session, raw)
             }
           })
-        )
-      : await execute(job, task, callbacks)
+        })
+      : await execute(job, input, callbacks)
     if (job.inspect) requireCurrent(job.cwd, job.revision)
     if (before) Object.assign(answer, delivery(job.cwd, before))
     if (reviewedDiffs) answer.reviewedDiffs = reviewedDiffs
