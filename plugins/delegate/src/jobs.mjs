@@ -145,11 +145,11 @@ export function status(id, root = current) {
   recover()
   const row = db
     .prepare(
-      "SELECT id,status,created,updated,options,event,json_extract(output,'$.needsAnswer') AS needsAnswer FROM jobs WHERE id=? AND root=?"
+      "SELECT id,status,created,updated,options,event,json_extract(output,'$.needsAnswer') AS needsAnswer,json_extract(output,'$.modelsUsed') AS modelsUsed,json_extract(output,'$.effortUsed') AS effortUsed FROM jobs WHERE id=? AND root=?"
     )
     .get(id, root)
   if (!row) throw Error('Unknown job in this project')
-  const { agent, mode, model, role, team } = JSON.parse(row.options)
+  const { agent, mode, model, effort, role, team } = JSON.parse(row.options)
   return {
     id,
     status: row.status,
@@ -158,6 +158,9 @@ export function status(id, root = current) {
     agent,
     mode,
     model,
+    effort,
+    modelsUsed: row.modelsUsed ? JSON.parse(row.modelsUsed) : undefined,
+    effortUsed: row.effortUsed ?? undefined,
     role,
     team,
     created: row.created,
@@ -640,6 +643,7 @@ export async function supervise(id, task) {
       controller.abort(error)
     }
   }, pollMs)
+  const state = {}
   const deadline = setTimeout(() => controller.abort(Error('Worker deadline exceeded')), job.timeout * 1000)
   try {
     if (job.mode === 'worktree' && !job.parent) {
@@ -686,6 +690,7 @@ export async function supervise(id, task) {
     }
     const callbacks = {
       signal: controller.signal,
+      state,
       progress,
       onSpawn,
       active: () => !controller.signal.aborted && !cancelled()
@@ -712,7 +717,8 @@ export async function supervise(id, task) {
       answer.needsAnswer = true
     update(id, 'completed', answer)
   } catch (error) {
-    update(id, 'failed', { error: launchMessage(job.agent, error) })
+    const { modelsUsed, effortUsed } = state
+    update(id, 'failed', { error: launchMessage(job.agent, error), modelsUsed, effortUsed })
   } finally {
     clearInterval(watcher)
     clearTimeout(deadline)

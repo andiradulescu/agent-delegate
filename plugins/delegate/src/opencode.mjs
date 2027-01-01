@@ -92,7 +92,18 @@ export async function withOpenCode({ mode, cwd, session }, env, signal, launch) 
       checkSession(data, session, cwd)
     }
     signal?.throwIfAborted()
-    return await launch()
+    const state = await launch()
+    try {
+      const { data } = await query('api', 'session.get', '--param', 'sessionID=' + state.session)
+      if (data?.model?.id) {
+        state.modelsUsed = [data.model.providerID + '/' + data.model.id]
+        state.effortUsed = data.model.variant
+      }
+    } catch {
+      // The answer is complete. Without this record the model stays unknown.
+      signal?.throwIfAborted()
+    }
+    return state
   } finally {
     rmSync(config, { recursive: true, force: true })
   }

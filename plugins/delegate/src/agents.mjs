@@ -3,6 +3,7 @@ import { environment } from './environment.mjs'
 import { steeringHome, steeringSession } from './steering.mjs'
 import { taskWithCriteria } from './criteria.mjs'
 import { permissionDenied } from './progress.mjs'
+import { codexModel } from './models.mjs'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
@@ -207,7 +208,8 @@ function signalGroup(pid, signal) {
   }
 }
 
-export async function execute(options, task, { signal, progress, onSpawn, active, pageDirectory } = {}) {
+// The caller's state keeps the session and model even when the turn fails.
+export async function execute(options, task, { signal, progress, onSpawn, active, pageDirectory, state = {} } = {}) {
   if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
   signal?.throwIfAborted()
   const { args, input } = invocation(options, task)
@@ -251,13 +253,20 @@ export async function execute(options, task, { signal, progress, onSpawn, active
   }
   function launch() {
     const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
-    return runChild(child, input, { signal, progress, onSpawn, active, job: options })
+    return runChild(child, input, { signal, progress, onSpawn, active, job: options, state })
   }
-  return options.agent === 'opencode' ? withOpenCode(options, env, signal, launch) : launch()
+  const started = Date.now()
+  try {
+    return await (options.agent === 'opencode' ? withOpenCode(options, env, signal, launch) : launch())
+  } finally {
+    if (options.agent === 'codex' && state.session)
+      Object.assign(state, await codexModel(env.CODEX_HOME, state.session, started))
+    if (state.session) state.modelsUsed ??= []
+  }
 }
 
-export async function runChild(child, input, { signal, progress, onSpawn, active, job } = {}) {
-  const state = job?.agent === 'opencode' && job.session ? { session: job.session } : {}
+export async function runChild(child, input, { signal, progress, onSpawn, active, job, state = {} } = {}) {
+  if (job?.agent === 'opencode' && job.session) state.session = job.session
   let groupExited,
     diagnostic = '',
     failure,

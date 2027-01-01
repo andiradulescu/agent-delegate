@@ -2,6 +2,7 @@
 import { version } from './version.mjs'
 import { parseArgs } from 'node:util'
 import { text } from 'node:stream/consumers'
+import { describeModel } from './models.mjs'
 
 const help = `Agent Delegate · local coding agents
 
@@ -62,6 +63,7 @@ function display(job) {
     .join('  ')
   return [
     title,
+    describeModel(job),
     job.mode === 'worktree' ? job.cwd : null,
     job.freshness && 'Review revision: ' + job.freshness,
     job.reviewedDiffs
