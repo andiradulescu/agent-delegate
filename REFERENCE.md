@@ -346,6 +346,8 @@ Text results show a line such as `Ran MODEL, effort LEVEL`. In JSON, `model` and
 
 Defaults are optional. Without them each worker uses its own.
 
+Codex jobs do not read the model or effort in your `~/.codex/config.toml`, because Delegate starts Codex without the user configuration. Without a named or saved value they use the built-in Codex default. Save a default here if you want your usual Codex choice.
+
 ```sh
 delegate defaults codex --model MODEL --effort high
 delegate defaults codex --review --model REVIEW_MODEL
