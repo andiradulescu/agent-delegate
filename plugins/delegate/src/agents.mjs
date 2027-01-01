@@ -255,13 +255,11 @@ export async function execute(options, task, { signal, progress, onSpawn, active
     const child = spawn(options.agent, args, { cwd: options.cwd, env, detached: true })
     return runChild(child, input, { signal, progress, onSpawn, active, job: options, state })
   }
-  const started = Date.now()
+  const recordedModel = options.agent === 'codex' && codexModel(env.CODEX_HOME, options.session)
   try {
     return await (options.agent === 'opencode' ? withOpenCode(options, env, signal, launch) : launch())
   } finally {
-    if (options.agent === 'codex' && state.session)
-      Object.assign(state, await codexModel(env.CODEX_HOME, state.session, started))
-    if (state.session) state.modelsUsed ??= []
+    if (recordedModel && state.session) Object.assign(state, await recordedModel(state.session))
   }
 }
 
@@ -341,7 +339,10 @@ export async function runChild(child, input, { signal, progress, onSpawn, active
   })
   try {
     try {
-      if (child.pid) onSpawn?.(child.pid)
+      if (child.pid) {
+        state.modelsUsed = []
+        onSpawn?.(child.pid)
+      }
       if (session) session.start()
       else child.stdin.end(input)
     } catch (error) {

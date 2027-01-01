@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,8 @@ function validate(agent, { model, effort }) {
   invocation({ agent, model, effort }, 'check')
 }
 
+const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value)
+
 export function savedDefaults() {
   let data
   try {
@@ -21,14 +24,7 @@ export function savedDefaults() {
   }
   try {
     const saved = JSON.parse(data)
-    const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value)
     if (!isObject(saved)) throw Error('Expected an object')
-    for (const [agent, entry] of Object.entries(saved)) {
-      if (!isObject(entry) || (entry.review !== undefined && !isObject(entry.review)))
-        throw Error('Expected settings for ' + agent)
-      validate(agent, entry)
-      validate(agent, choose([entry.review ?? {}, entry]))
-    }
     return saved
   } catch (error) {
     throw Error('Cannot use ' + path + '. ' + error.message, { cause: error })
@@ -46,8 +42,19 @@ function choose(levels) {
 }
 
 export function selectModel({ agent, model, effort, review }) {
-  const saved = savedDefaults()[agent] ?? {}
-  return choose([{ model, effort }, ...(review && saved.review ? [saved.review] : []), saved])
+  // A named model stops the search, so a damaged file cannot affect it.
+  if (model !== undefined) return { model, effort }
+  const saved = savedDefaults()[agent]
+  if (saved === undefined) return { model, effort }
+  try {
+    const override = review ? (saved.review ?? {}) : {}
+    if (!isObject(saved) || !isObject(override)) throw Error('Expected settings')
+    const chosen = choose([override, saved])
+    validate(agent, chosen)
+    return choose([{ effort }, chosen])
+  } catch (error) {
+    throw Error('Cannot use the saved default for ' + agent + ' in ' + path + '. ' + error.message, { cause: error })
+  }
 }
 
 export function saveDefault(agent, { model, effort, review, clear }) {
@@ -68,8 +75,8 @@ export function saveDefault(agent, { model, effort, review, clear }) {
     saved[agent] = { ...general, review: override }
   }
   mkdirSync(home, { recursive: true, mode: 0o700 })
-  const draft = path + '.' + process.pid
-  writeFileSync(draft, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 })
+  const draft = path + '.' + randomUUID()
+  writeFileSync(draft, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
   renameSync(draft, path)
   return savedDefaults()
 }

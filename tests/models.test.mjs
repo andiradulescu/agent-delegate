@@ -34,16 +34,15 @@ const dir = path.join(process.env.HOME, '.codex/sessions/2027/01/01')
 fs.mkdirSync(dir, { recursive: true })
 say({ type: 'thread.started', thread_id: session })
 const file = path.join(dir, 'rollout-2027-01-01T00-00-00-' + session + '.jsonl')
-const now = new Date().toISOString(), old = '2020-01-01T00:00:00.000Z'
-fs.writeFileSync(file, ${records}.map((r) => JSON.stringify(r)).join('\\n') + '\\n')
+fs.appendFileSync(file, ${records}.map((r) => JSON.stringify(r)).join('\\n') + '\\n')
 ${end}`
 }
 
-const turn = (time, payload) => `{ timestamp: ${time}, type: 'turn_context', payload: ${JSON.stringify(payload)} }`
+const turn = (payload) => JSON.stringify({ type: 'turn_context', payload })
 
 test('a Codex job shows the model and effort recorded by its own session', (t) => {
   const { worker, cli } = fixture(t)
-  worker('codex', codexWorker(`[${turn('old', { model: 'earlier' })}, ${turn('now', { model: 'native-default', effort: 'deep' })}]`))
+  worker('codex', codexWorker(`[${turn({ model: 'native-default', effort: 'deep' })}]`))
   const text = cli('run', 'codex', 'hello')
   assert.equal(text.status, 0, text.stdout + text.stderr)
   assert.match(text.stdout, /^Ran native-default, effort deep$/m)
@@ -53,20 +52,31 @@ test('a Codex job shows the model and effort recorded by its own session', (t) =
   assert.match(cli('status', job.id).stdout, /^Ran native-default, effort deep/m)
 })
 
-test('a Codex job without a current record says that the model is unknown', (t) => {
+test('a resumed Codex job never shows the model of an earlier turn', (t) => {
   const { worker, cli } = fixture(t)
-  for (const records of ['[]', `[${turn('old', { model: 'earlier' })}]`, `['not a record']`]) {
+  worker('codex', codexWorker(`[${turn({ model: 'earlier', effort: 'deep' })}]`))
+  cli('run', 'codex', 'hello')
+  const [first] = JSON.parse(cli('list', '--json').stdout)
+  worker('codex', codexWorker('[]'))
+  assert.match(cli('send', first.id, 'again').stdout, /^Model unknown, effort not reported$/m)
+  const [second] = JSON.parse(cli('list', '--json').stdout)
+  worker('codex', codexWorker(`[${turn({ model: 'later' })}]`))
+  assert.match(cli('send', second.id, 'again').stdout, /^Ran later, effort not reported$/m)
+})
+
+test('a Codex job without a usable record says that the model is unknown', (t) => {
+  const { worker, cli } = fixture(t)
+  for (const records of ['[]', `[{ type: 'turn_context' }]`]) {
     worker('codex', codexWorker(records))
     const text = cli('run', 'codex', '--model', 'asked', '--effort', 'low', 'hello')
     assert.equal(text.status, 0, text.stdout + text.stderr)
     assert.match(text.stdout, /^Model unknown \(requested asked\), effort not reported \(requested low\)$/m)
-    assert.doesNotMatch(text.stdout, /earlier/)
   }
 })
 
 test('failed jobs keep the model that ran', (t) => {
   const { worker, cli } = fixture(t)
-  worker('codex', codexWorker(`[${turn('now', { model: 'native-default' })}]`, `say({ type: 'turn.failed', error: { message: 'boom' } })`))
+  worker('codex', codexWorker(`[${turn({ model: 'native-default' })}]`, `say({ type: 'turn.failed', error: { message: 'boom' } })`))
   const codex = cli('run', 'codex', 'hello')
   assert.equal(codex.status, 1)
   assert.match(codex.stdout, /^Ran native-default, effort not reported$/m)
@@ -74,6 +84,12 @@ test('failed jobs keep the model that ran', (t) => {
   worker('claude', `say({ type: 'system', subtype: 'init', session_id: 's1', model: 'native-claude' })
 say({ type: 'result', subtype: 'error', session_id: 's1', is_error: true, result: 'cap' })`)
   assert.match(cli('run', 'claude', 'hello').stdout, /^Ran native-claude, effort not reported$/m)
+})
+
+test('a worker that fails before its first event has an unknown model', (t) => {
+  const { worker, cli } = fixture(t)
+  worker('agy', 'process.exit(3)')
+  assert.match(cli('run', 'agy', 'hello').stdout, /^Model unknown, effort not reported$/m)
 })
 
 test('a job that never launched does not claim a model', (t) => {

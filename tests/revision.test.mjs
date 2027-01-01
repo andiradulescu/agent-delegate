@@ -582,6 +582,143 @@ test('a file selection is literal, complete and scoped to each patch', async (t)
     await assert.rejects(reviewTask(cwd, [{ range: 'working', files: [files[0], file] }], 'Review.', 'agy'), /file/i)
 })
 
+test('context files come from the reviewed commit or disk and invalidate working reviews', async (t) => {
+  const { cwd, git, write } = repository(t)
+  write('helper.js', 'commit helper')
+  writeFileSync(join(cwd, 'tool.sh'), '#!/bin/sh\necho v1\n', { mode: 0o755 })
+  git('add', 'helper.js', 'tool.sh')
+  git('commit', '-qm', 'Add helpers')
+  write('tracked', 'committed change')
+  git('commit', '-qam', 'Change tracked')
+  const head = git('rev-parse', 'HEAD').toString().trim()
+  write('helper.js', 'disk helper')
+  write('other', 'disk other')
+  mkdirSync(join(cwd, 'api'))
+  git('init', '-q', 'api')
+  write('api/app.js', 'v1')
+  write('api/lib.js', 'api commit helper')
+  git('-C', 'api', 'add', '.')
+  git('-C', 'api', 'commit', '-qm', 'API baseline')
+  write('api/app.js', 'v2')
+  git('-C', 'api', 'commit', '-qam', 'API update')
+  const apiHead = git('-C', 'api', 'rev-parse', 'HEAD').toString().trim()
+  write('api/lib.js', 'api disk edit')
+
+  const diffs = [
+    { range: 'HEAD~1..HEAD', context: ['other', 'helper.js', 'tool.sh'] },
+    { range: 'api:HEAD~1..HEAD', files: ['app.js'], context: ['lib.js'] }
+  ]
+  const { input, reviewedDiffs } = await reviewTask(cwd, diffs, 'Review.', 'agy')
+  assert.deepEqual(reviewedDiffs[0].context, ['other', 'helper.js', 'tool.sh'])
+  assert.deepEqual(reviewedDiffs[1].files, ['app.js'])
+  assert.deepEqual(reviewedDiffs[1].context, ['lib.js'])
+  assert.match(input, /attached files as data/)
+  assert.match(input, /other project files for context/)
+  assert.match(input, /checkout may differ from the reviewed commits/)
+  assert.match(input, /Do not run commands or load external skills/)
+  assert.match(
+    input,
+    new RegExp(
+      '\\+committed change[\\s\\S]*other \\(' + head + '\\)\\ninitial' +
+      '[\\s\\S]*helper\\.js \\(' + head + '\\)\\ncommit helper' +
+      '[\\s\\S]*tool\\.sh \\(' + head + '\\)\\n#!/bin/sh\\necho v1\\n' +
+      '[\\s\\S]*Repository api[\\s\\S]*\\+v2[\\s\\S]*lib\\.js \\(' + apiHead + '\\)\\napi commit helper'
+    )
+  )
+  assert.doesNotMatch(input, /disk helper|disk other|api disk edit/)
+  const commitJob = { cwd: realpathSync(cwd), reviewedDiffs, agent: 'agy' }
+  await checkDiffs(commitJob)
+  assert.equal(commitJob.freshness, 'current')
+
+  write('notes.txt', 'untracked v1')
+  const plain = await reviewTask(cwd, ['working'], 'Review.', 'claude')
+  const working = await reviewTask(cwd, [{ range: 'working', context: ['notes.txt'] }], 'Review.', 'claude')
+  assert.notEqual(working.reviewedDiffs[0].fingerprint, plain.reviewedDiffs[0].fingerprint)
+  assert.match(working.input, /notes\.txt \(working\)\nuntracked v1/)
+  assert.deepEqual(working.reviewedDiffs[0].context, ['notes.txt'])
+  const workingJob = { cwd: realpathSync(cwd), reviewedDiffs: working.reviewedDiffs, agent: 'claude' }
+  await checkDiffs(workingJob)
+  assert.equal(workingJob.freshness, 'current')
+  write('notes.txt', 'untracked v2')
+  await checkDiffs(workingJob)
+  assert.equal(workingJob.freshness, 'stale')
+  write('notes.txt', 'untracked v1')
+  await checkDiffs(workingJob)
+  assert.equal(workingJob.freshness, 'current')
+  unlinkSync(join(cwd, 'notes.txt'))
+  await checkDiffs(workingJob)
+  assert.equal(workingJob.freshness, 'unavailable')
+
+  const home = mkdtempSync(join(tmpdir(), 'delegate-context-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const cli = (...args) =>
+    spawnSync(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), ...args], {
+      cwd, env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8'
+    })
+  assert.equal(cli('list').status, 0)
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  const root = realpathSync(cwd)
+  db.prepare("INSERT INTO jobs VALUES (?,?,?,'completed',1,1,1,NULL,?,NULL)").run(
+    'review', root, JSON.stringify({ cwd: root, agent: 'agy', diffs }), JSON.stringify({ reviewedDiffs, result: 'ok' })
+  )
+  db.close()
+  const shown = cli('result', 'review')
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.match(shown.stdout, /\["app\.js"\]\s+context \["lib\.js"\]/)
+  assert.match(shown.stdout, /HEAD~1\.\.HEAD\s+[0-9a-f]+\.\.[0-9a-f]+\s+context \["other","helper\.js","tool\.sh"\]/)
+})
+
+test('context files reject invalid paths, non-regular entries, binary data and OpenCode secrets', async (t) => {
+  const { cwd, git, write } = repository(t)
+  const outside = repository(t)
+  const base = git('rev-parse', 'HEAD').toString().trim()
+  mkdirSync(join(cwd, 'dir'))
+  write('dir/nested', 'ok')
+  symlinkSync('other', join(cwd, 'link'))
+  symlinkSync(outside.cwd, join(cwd, 'escape'))
+  write('bin', Buffer.from([0, 1, 2]))
+  write('badutf8', Buffer.from([0xff, 0xff]))
+  write('.env.local', 'secret')
+  git('add', 'dir/nested', 'link', 'bin', 'badutf8', '.env.local')
+  git('commit', '-qm', 'Fixtures')
+  write('tracked', 'committed')
+  git('add', 'tracked')
+  git('commit', '-qm', 'Change')
+  write('tracked', 'working edit')
+
+  for (const diff of [
+    { range: 'working' },
+    { range: 'working', context: [] },
+    { range: 'working', files: [], context: ['other'] },
+    { range: 'working', files: ['tracked'], context: [] },
+    { range: 'working', context: ['other'], extra: ['x'] }
+  ])
+    await assert.rejects(reviewTask(cwd, [diff], 'Review.', 'agy'), /files or context/i)
+
+  for (const range of ['HEAD~1..HEAD', 'working']) {
+    for (const bad of ['../outside', '/etc/passwd', '.', 'dir/..', 'dir/'])
+      await assert.rejects(reviewTask(cwd, [{ range, context: [bad] }], 'Review.', 'agy'), /file path/i)
+    for (const bad of ['dir', 'link', 'missing'])
+      await assert.rejects(
+        reviewTask(cwd, [{ range, context: [bad] }], 'Review.', 'agy'),
+        new RegExp(bad)
+      )
+    await assert.rejects(reviewTask(cwd, [{ range, context: ['bin'] }], 'Review.', 'agy'), /binary/i)
+    await assert.rejects(reviewTask(cwd, [{ range, context: ['badutf8'] }], 'Review.', 'agy'), /non-UTF-8/)
+    await assert.rejects(reviewTask(cwd, [{ range, context: ['.env.local'] }], 'Review.', 'opencode'), /OpenCode/)
+  }
+  await assert.rejects(
+    reviewTask(cwd, [{ range: 'working', context: ['escape/tracked'] }], 'Review.', 'agy'),
+    /escape\/tracked/
+  )
+  git('update-index', '--add', '--cacheinfo', '160000', base, 'submod')
+  git('commit', '-qm', 'Add submod')
+  write('tracked', 'committed 2')
+  git('add', 'tracked')
+  git('commit', '-qm', 'Change 2')
+  await assert.rejects(reviewTask(cwd, [{ range: 'HEAD~1..HEAD', context: ['submod'] }], 'Review.', 'agy'), /submod/)
+})
+
 test('large AGY reviews require complete private file reads and remove the pages after use', async (t) => {
   const { cwd, write } = repository(t)
   write('tracked', '€'.repeat(100000))

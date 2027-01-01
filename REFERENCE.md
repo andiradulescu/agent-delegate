@@ -31,7 +31,7 @@ delegate doctor opencode
 delegate run opencode --model opencode/deepseek-v4.1-flash-free "No tools. Reply with the word ready."
 ```
 
-With MCP, pass `agent: "opencode"` and the same `model` to `spawn_agent`. Use `provider/model` or `provider/model#variant`. With an explicit model, `--effort` selects a variant instead of adding it to the ID yourself. Omitting the model lets OpenCode choose and can incur charges. Free models have usage limits. Delegate reports provider errors without switching models.
+With MCP, pass `agent: "opencode"` and the same `model` to `spawn_agent`. Use `provider/model` or `provider/model#variant`. With an explicit model, `--effort` selects a variant instead of adding it to the ID yourself. Omitting the model uses your saved default or lets OpenCode choose, which can incur charges. Free models have usage limits. Delegate reports provider errors without switching models.
 
 To delegate **from** OpenCode, run `npm run setup -- install opencode` and restart OpenCode. This registers the local Delegate MCP server in the global OpenCode config. Keep Node on PATH and this checkout in place. No skills are copied. The `check` and `upgrade` commands verify the registration points here. They refuse a disabled server or a different command under the same name. To remove it, delete the `mcp.servers.delegate` entry in your global OpenCode configuration and restart OpenCode.
 
@@ -248,6 +248,8 @@ delegate run agy --diff api:working --file src/routes.js --diff web:main..HEAD -
 
 The equivalent MCP argument is `diffs: [{"range":"api:working","files":["src/routes.js"]},{"range":"web:main..HEAD","files":["src/client.js"]}]`.
 
+To attach whole files next to a patch, repeat `--context` after the corresponding `--diff`, for example `delegate run agy --diff api:main..HEAD --context src/helper.js "Check compatibility"`, or pass `diffs: [{"range":"api:main..HEAD","context":["src/helper.js"]}]` in MCP. Context paths follow the same literal repository-relative rules and may name unchanged files, read from the range head commit or from disk for `working` (including untracked files, excluding symlinks and files outside the repository). Editing a `working` context file marks the review `stale`, removing it `unavailable`.
+
 Delegate normally sends the whole task inline, including selected patches. A live AGY 1.6.7 test exposed only 191,583 bytes of a larger prompt to the model. Above that measured size Delegate gives AGY a private temporary directory with numbered text files using its session-only `--add-dir` option. This covers patches, text piped on stdin, ordinary tasks and follow-ups. Each file fits AGY's 46,080-byte read limit. Allow the worker to use `read_file` for these pages. Delegate requires a completed full-file read of every page and removes the directory after the run. An abrupt supervisor exit can leave temporary files behind. Native clients and providers may retain session content.
 
 Input limits of the other workers have not been measured. Successful delivery cannot establish how much the model considered. Node's string capacity, available memory and the worker's context window still apply. Narrow the selection for very large changes. An empty range, binary patch or invalid UTF-8 fails before launch. OpenCode also excludes paths matching `*.env*`. Use `inspect` separately for revision checks on a completed implementation.
@@ -336,7 +338,7 @@ After a notification, call `get_agent` with `cwd` and `event` to claim the resul
 
 ## Models and permissions
 
-Use `--model` and `--effort` with values accepted by the worker CLI. Omit them to let the worker choose. No model catalog is bundled. Some AGY model IDs include effort. The requested model and any models reported by the harness are separate fields in JSON.
+Use `--model` and `--effort` with values accepted by the worker CLI. Omit them to use your [saved default](#saved-defaults) or, without one, the worker's own. No model catalog is bundled. Some AGY model IDs include effort. The requested model and any models reported by the harness are separate fields in JSON.
 
 Text results show a line such as `Ran MODEL, effort LEVEL`. In JSON, `model` and `effort` are the requested values, `modelsUsed` and `effortUsed` are the values the worker reported. An empty `modelsUsed` means the worker ran and its model is unknown. Claude and AGY do not report effort. Codex omits both from its events, so Delegate reads them from the session file Codex writes. Codex records an effort only when one was set. OpenCode reports its variant as the effort.
 

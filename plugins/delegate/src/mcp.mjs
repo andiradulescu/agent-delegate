@@ -57,15 +57,19 @@ tool(
           string,
           {
             type: 'object',
-            properties: { range: string, files: { type: 'array', minItems: 1, items: string } },
-            required: ['range', 'files'],
+            properties: {
+              range: string,
+              files: { type: 'array', minItems: 1, items: string },
+              context: { type: 'array', minItems: 1, items: string }
+            },
+            required: ['range'],
             additionalProperties: false
           }
         ]
       },
       minItems: 1,
       description:
-        'Attach patches for a fresh read-only review without inspect. Use BASE..HEAD or working (tracked edits against HEAD). For nested repositories use ["api:main..HEAD","ui:working"]. To select literal changed files use [{"range":"api:working","files":["src/app.js"]}]. Share only authorized changes.'
+        'Attach patches for a fresh read-only review without inspect. Use BASE..HEAD or working (tracked edits against HEAD). For nested repositories use ["api:main..HEAD","ui:working"]. To select literal changed files use [{"range":"api:working","files":["src/app.js"]}]. To attach whole context files from the reviewed commit or working tree use [{"range":"api:main..HEAD","context":["src/helper.js"]}]. Share only authorized changes.'
     },
     mode: { ...string, enum: ['read-only', 'workspace-write', 'worktree'] },
     steerable: {

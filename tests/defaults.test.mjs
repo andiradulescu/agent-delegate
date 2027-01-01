@@ -95,7 +95,12 @@ test('invalid settings are refused without changing the file and a damaged file 
     const result = cli('run', 'codex', 'task')
     assert.equal(result.status, 1)
     assert.match(result.stderr, /defaults\.json/)
+    assert.match(cli('run', 'codex', '--model', 'named', 'task').stdout, /ENOENT/)
   }
+  // One agent's damaged entry neither blocks another agent nor its own removal.
+  assert.match(cli('run', 'claude', 'task').stdout, /ENOENT/)
+  assert.equal(cli('defaults', 'codex', '--clear').status, 0)
+  assert.match(cli('run', 'codex', 'task').stdout, /ENOENT/)
 })
 
 test('a run without a model explains how to save one and MCP jobs use the same defaults', (t) => {

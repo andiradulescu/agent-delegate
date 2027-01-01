@@ -394,3 +394,36 @@ test('file options belong to the preceding CLI diff and MCP rejects empty select
   assert.equal(rows[1].result.isError, true)
   assert.match(rows[2].result.content[0].text, /fresh read-only/)
 })
+
+test('context options group with their preceding CLI diff and MCP validates context selections', (t) => {
+  const run = fixture(t)
+  assert.match(run('cli', ['--help']).stdout, /--context PATH/)
+  const args = [
+    'run', 'agy', '--json',
+    '--diff', 'api:working', '--context', 'h1', '--file', 'a', '--context=h2', '--file=b',
+    '--diff', 'web:working', '--context', 'c',
+    'test'
+  ]
+  const job = JSON.parse(run('cli', args).stdout)
+  assert.deepEqual(job.diffs, [
+    { range: 'api:working', context: ['h1', 'h2'], files: ['a', 'b'] },
+    { range: 'web:working', context: ['c'] }
+  ])
+  assert.match(run('cli', ['run', 'agy', '--context', 'a', 'task']).stderr, /after --diff/)
+  assert.match(run('cli', ['send', 'fake', '--context', 'a', 'task']).stderr, /Unexpected/)
+  const requests = [
+    ['tools/list'],
+    ['tools/call', { name: 'spawn_agent', arguments: { cwd: process.cwd(), agent: 'agy', task: 'test', diffs: [{ range: 'working' }] } }],
+    ['tools/call', { name: 'spawn_agent', arguments: { cwd: process.cwd(), agent: 'agy', task: 'test', diffs: [{ range: 'working', context: [] }] } }],
+    ['tools/call', { name: 'spawn_agent', arguments: { cwd: process.cwd(), agent: 'agy', task: 'test', diffs: [{ range: 'working', context: ['../outside'] }] } }],
+    ['tools/call', { name: 'spawn_agent', arguments: { cwd: process.cwd(), agent: 'agy', task: 'test', mode: 'workspace-write', diffs: [{ range: 'working', context: ['helper.js'] }] } }]
+  ].map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+  const rows = run('mcp', [], requests.join('\n') + '\n').stdout.trim().split('\n').map(JSON.parse).sort((a, b) => a.id - b.id)
+  const diffItem = rows[0].result.tools.find((tool) => tool.name === 'spawn_agent').inputSchema.properties.diffs.items.anyOf[1]
+  assert.deepEqual(diffItem.required, ['range'])
+  assert.equal(diffItem.properties.context.type, 'array')
+  assert.equal(rows[1].result.isError, true)
+  assert.equal(rows[2].result.isError, true)
+  assert.equal(rows[3].result.isError, true)
+  assert.match(rows[4].result.content[0].text, /fresh read-only/)
+})

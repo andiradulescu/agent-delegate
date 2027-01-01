@@ -6,6 +6,8 @@ import { isDeepStrictEqual, promisify } from 'node:util'
 
 const run = promisify(execFile)
 const agent = 'delegate-worker'
+// The answer already exists. Do not hold it back for long to learn the model.
+const modelQueryMs = 10000
 
 export function openCodeArgs({ model, effort, session }) {
   const args = ['--standalone', 'run', '--format', 'json', '--agent', agent]
@@ -80,28 +82,27 @@ export async function withOpenCode({ mode, cwd, session }, env, signal, launch) 
         agents: { [agent]: { mode: 'primary', permissions } }
       })
     })
-    async function query(...args) {
-      const { stdout } = await run('opencode', ['--standalone', ...args], { cwd, env, signal })
+    async function query(args, timeout) {
+      const { stdout } = await run('opencode', ['--standalone', ...args], { cwd, env, signal, timeout })
       return JSON.parse(stdout)
     }
-    const agents = await query('debug', 'agents')
+    const agents = await query(['debug', 'agents'])
     checkPermissions(agents, permissions)
     // run --session creates a missing session and follows an existing session's directory.
     if (session) {
-      const { data } = await query('api', 'session.get', '--param', 'sessionID=' + session)
+      const { data } = await query(['api', 'session.get', '--param', 'sessionID=' + session])
       checkSession(data, session, cwd)
     }
     signal?.throwIfAborted()
     const state = await launch()
     try {
-      const { data } = await query('api', 'session.get', '--param', 'sessionID=' + state.session)
+      const { data } = await query(['api', 'session.get', '--param', 'sessionID=' + state.session], modelQueryMs)
       if (data?.model?.id) {
         state.modelsUsed = [data.model.providerID + '/' + data.model.id]
         state.effortUsed = data.model.variant
       }
     } catch {
       // The answer is complete. Without this record the model stays unknown.
-      signal?.throwIfAborted()
     }
     return state
   } finally {

@@ -38,6 +38,7 @@ Run options
   --inspect ID     Review a completed implementation by job ID
   --diff RANGE     Attach [REPO:]BASE..HEAD or [REPO:]working, repeat for each diff
   --file PATH      Limit the preceding diff to a changed file, repeat for more files
+  --context PATH   Attach a whole file next to the preceding diff, repeat for more files
   --team NAME      Group related jobs
   --role NAME      Label a worker, for example reviewer
 
@@ -70,7 +71,13 @@ function display(job) {
     job.freshness && 'Review revision: ' + job.freshness,
     job.reviewedDiffs
       ?.map((d) =>
-        [d.range, d.base + '..' + (d.head ?? 'working'), d.files && JSON.stringify(d.files), d.freshness]
+        [
+          d.range,
+          d.base + '..' + (d.head ?? 'working'),
+          d.files && JSON.stringify(d.files),
+          d.context && 'context ' + JSON.stringify(d.context),
+          d.freshness
+        ]
           .filter(Boolean)
           .join('  ')
       )
@@ -118,11 +125,13 @@ function diffOptions(tokens) {
   const diffs = []
   for (const { name, value } of tokens) {
     if (name === 'diff') diffs.push(value)
-    if (name === 'file') {
-      if (!diffs.length) throw Error('Pass --file after --diff')
+    if (name === 'file' || name === 'context') {
+      if (!diffs.length) throw Error('Pass --' + name + ' after --diff')
       const last = diffs.length - 1
-      if (typeof diffs[last] === 'string') diffs[last] = { range: diffs[last], files: [] }
-      diffs[last].files.push(value)
+      if (typeof diffs[last] === 'string') diffs[last] = { range: diffs[last] }
+      const key = name === 'file' ? 'files' : 'context'
+      diffs[last][key] ??= []
+      diffs[last][key].push(value)
     }
   }
   return diffs.length ? diffs : undefined
@@ -144,6 +153,7 @@ async function main() {
       criterion: { type: 'string', multiple: true },
       diff: { type: 'string', multiple: true },
       file: { type: 'string', multiple: true },
+      context: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
       steerable: { type: 'boolean' },
       review: { type: 'boolean' },
@@ -193,7 +203,7 @@ async function main() {
     wait: ['timeout'],
     watch: ['policy', 'subscription'],
     steer: ['request-id'],
-    run: [...strings, 'steerable', 'background', 'criterion', 'diff', 'file'],
+    run: [...strings, 'steerable', 'background', 'criterion', 'diff', 'file', 'context'],
     recover: [],
     send: ['timeout', 'background', 'queue', 'durable']
   }
