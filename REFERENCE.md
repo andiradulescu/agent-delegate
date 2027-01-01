@@ -278,7 +278,7 @@ Use `--json` for scripts. Pipe a task on stdin with `git diff | delegate run cla
 
 ## Checking the installation
 
-Run `delegate doctor` for all four workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. OpenCode reports `provider-specific` because login requirements vary by model. The diagnostic does not establish model access or quota.
+Run `delegate doctor` for all four workers or `delegate doctor claude` for one. Add `--json` for scripts. The command checks versions, native login status and advertised worker flags without starting model turns. It returns a nonzero exit code for a missing CLI, missing flags, missing login or an unverified check. Use the single-worker form if you only have one CLI. OpenCode reports `provider-specific` because login requirements vary by model. The diagnostic does not establish model access or quota. Over SSH on macOS, if Claude or agy reports `signed-out` and the login keychain is locked, doctor reports `unverified`. Check from a desktop session because jobs started from this SSH session may fail to sign in.
 
 ### Troubleshooting
 

@@ -5,7 +5,9 @@ import { agents, invocation, launchMessage } from './agents.mjs'
 // Bound local CLI diagnostics even if a credential helper cannot respond.
 const timeout = 5000
 function probe(agent, ...args) {
-  return spawnSync(agent, args, { env: environment(agent), encoding: 'utf8', timeout, killSignal: 'SIGKILL' })
+  const { HOME, PATH } = process.env
+  const env = agent === 'security' ? { HOME, PATH } : environment(agent)
+  return spawnSync(agent, args, { env, encoding: 'utf8', timeout, killSignal: 'SIGKILL' })
 }
 
 function installation(agent) {
@@ -65,6 +67,16 @@ export function diagnose(agent) {
   const row = { ...installation(agent), authentication: 'unverified', capabilities: 'unverified' }
   if (!row.available) return row
   row.authentication = authentication(agent)
+  if (row.authentication === 'signed-out' && (agent === 'claude' || agent === 'agy') &&
+      process.platform === 'darwin' && process.env.SSH_CONNECTION) {
+    const result = probe('security', 'show-keychain-info')
+    if (result.status > 0 && (result.stdout + result.stderr).includes('User interaction is not allowed')) {
+      row.authentication = 'unverified'
+      row.authenticationNote =
+        'Cannot check login over SSH while the macOS login keychain is locked. ' +
+        'Check from a desktop session. Jobs started from this SSH session may fail to sign in.'
+    }
+  }
   const command = agent === 'codex' ? ['exec'] : agent === 'opencode' ? ['run'] : []
   const help = probe(agent, ...command, '--help')
   if (help.status === 0) {

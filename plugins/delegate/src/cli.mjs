@@ -216,7 +216,8 @@ async function main() {
       }
       const flags = row.missingFlags?.length ? ' ' + row.missingFlags.join(' ') : ''
       console.log(`${version}  login ${row.authentication}  worker ${row.capabilities}${flags}`)
-      if (row.authentication === 'signed-out')
+      if (row.authenticationNote) console.log('  ' + row.authenticationNote)
+      else if (row.authentication === 'signed-out')
         console.log('  Sign in with ' + (row.agent === 'claude' ? 'claude auth login' : row.agent + ' login'))
     }
     return
