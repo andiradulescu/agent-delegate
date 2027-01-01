@@ -229,7 +229,7 @@ Cleanup refuses locked worktrees, hidden index entries, local changes, untracked
 
 ## Attaching Git diffs
 
-Use a fresh read-only job when the reviewer needs the exact patch. Only Codex workers have a shell in read-only mode. Delegate runs Git locally and sends the selected patches to the worker in its task. Check the changes for sensitive material before sharing them with a provider.
+Use a fresh read-only job when the reviewer needs the exact patch. Only Codex workers have a shell in read-only mode. Delegate runs Git locally and sends the selected patches to the worker in its task. Reviewers may also read other project files for context. Codex does this with read-only commands, the other workers with their file tools. They see the current checkout, which can differ from the reviewed commits. Attach files with `--context` when a reviewer must see them. Check the changes for sensitive material before sharing them with a provider.
 
 ```sh
 delegate run claude --diff working "Review my tracked edits"

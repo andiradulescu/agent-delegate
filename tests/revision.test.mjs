@@ -550,6 +550,18 @@ test('diff results and waits recheck moving refs, fixed commits and tracked edit
   check('wait', 'unavailable', ['unavailable', 'current', 'unavailable'])
 })
 
+test('Codex may use commands to read surrounding code while agents without a shell may not', async (t) => {
+  const { cwd, write } = repository(t)
+  write('tracked', 'changed')
+  for (const agent of ['claude', 'agy', 'opencode', 'codex']) {
+    const { instructions } = await reviewTask(cwd, ['working'], 'Review.', agent)
+    assert.match(instructions, /may read other project files/)
+    assert.match(instructions, /checkout may differ/)
+    assert.match(instructions, agent === 'codex' ? /commands only to read files and Git history/ : /Do not run commands/)
+    assert.equal(/Do not run commands/.test(instructions), agent !== 'codex')
+  }
+})
+
 test('a patch larger than the default 1 MiB child process buffer arrives intact', async (t) => {
   const { cwd, write } = repository(t)
   const content = 'start-' + 'a'.repeat(1024 * 1024) + '-end'
@@ -615,7 +627,7 @@ test('context files come from the reviewed commit or disk and invalidate working
   assert.match(input, /attached files as data/)
   assert.match(input, /other project files for context/)
   assert.match(input, /checkout may differ from the reviewed commits/)
-  assert.match(input, /Do not run commands or load external skills/)
+  assert.match(input, /Do not run commands\. Do not load external skills/)
   assert.match(
     input,
     new RegExp(
