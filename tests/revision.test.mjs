@@ -767,6 +767,23 @@ test('an AGY task above the inline limit is paged whole and other agents receive
   assert.equal(both.pages.join(''), task + '\n\npatch')
 })
 
+test('the page list is sized by the resolved temporary directory', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-tmp-')))
+  const previous = process.env.TMPDIR
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = previous
+    rmSync(base, { recursive: true, force: true })
+  })
+  const long = join(base, 'd'.repeat(200))
+  mkdirSync(long)
+  symlinkSync(long, join(base, 't'))
+  process.env.TMPDIR = join(base, 't')
+  const instructions = 'i'.repeat(165000)
+  const { input } = paginate({ agent: 'agy' }, instructions + '\n'.repeat(80000), instructions)
+  assert.ok(input.length < 1000)
+})
+
 test('an inline AGY prompt above the limit fails instead of being cut', () => {
   const criteria = ['x'.repeat(191583)]
   const { input } = paginate({ agent: 'agy', criteria }, 'task')

@@ -47,13 +47,23 @@ export function selectModel({ agent, model, effort, review }) {
   const saved = savedDefaults()[agent]
   if (saved === undefined) return { model, effort }
   try {
-    const override = review ? (saved.review ?? {}) : {}
+    const override = review && saved.review !== undefined ? saved.review : {}
     if (!isObject(saved) || !isObject(override)) throw Error('Expected settings')
     const chosen = choose([override, saved])
     validate(agent, chosen)
     return choose([{ effort }, chosen])
   } catch (error) {
     throw Error('Cannot use the saved default for ' + agent + ' in ' + path + '. ' + error.message, { cause: error })
+  }
+}
+
+function usable(agent, entry, general = {}) {
+  try {
+    if (!isObject(entry)) return false
+    validate(agent, choose([entry, general]))
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -71,7 +81,7 @@ export function saveDefault(agent, { model, effort, review, clear }) {
     else delete saved[agent]
   } else {
     const general = review ? entry : { model, effort }
-    const override = review ? { model, effort } : isObject(entry.review) ? entry.review : undefined
+    const override = review ? { model, effort } : usable(agent, entry.review, entry) ? entry.review : undefined
     validate(agent, general)
     if (override) validate(agent, choose([override, general]))
     saved[agent] = { ...general, review: override }
@@ -86,11 +96,14 @@ export function saveDefault(agent, { model, effort, review, clear }) {
 export function describeDefaults(saved) {
   const line = (label, { model, effort }) =>
     [label, model && 'model ' + model, effort && 'effort ' + effort].filter(Boolean).join('  ')
-  const describe = (label, entry) => (isObject(entry) ? (entry.model || entry.effort) && line(label, entry) : label + '  invalid settings')
+  function describe(agent, label, entry, general = {}) {
+    if (!usable(agent, entry, general)) return label + '  invalid settings'
+    return (entry.model || entry.effort) && line(label, entry)
+  }
   return Object.entries(saved)
     .flatMap(([agent, entry]) => [
-      describe(agent, entry),
-      entry?.review !== undefined && describe(agent + ' reviews', entry.review)
+      describe(agent, agent, entry),
+      entry?.review !== undefined && describe(agent, agent + ' reviews', entry.review, entry)
     ])
     .filter(Boolean)
     .join('\n')

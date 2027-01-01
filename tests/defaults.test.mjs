@@ -116,6 +116,12 @@ test('invalid settings are refused without changing the file and a damaged file 
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {})
   writeFileSync(path, '{"codex":{"review":false}}')
   assert.match(cli('defaults').stdout, /codex reviews  invalid settings/)
+  for (const review of ['null', '{"model":false}']) {
+    writeFileSync(path, '{"codex":{"model":"general","review":' + review + '}}')
+    assert.match(cli('defaults').stdout, /^codex  model general\ncodex reviews  invalid settings$/m)
+    assert.match(cli('run', 'codex', '--role', 'reviewer', 'task').stderr, /defaults\.json/)
+    assert.match(cli('run', 'codex', 'task').stdout, /ENOENT/)
+  }
   cli('defaults', 'codex', '--model', 'good')
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { codex: { model: 'good' } })
   writeFileSync(path, '{"codex":"x"}')

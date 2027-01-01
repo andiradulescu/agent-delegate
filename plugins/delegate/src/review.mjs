@@ -1,6 +1,7 @@
 import { constants as bufferLimits } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -191,7 +192,7 @@ export function paginate(options, input, instructions) {
   if (instructions !== undefined) {
     const pages = splitPages(input.slice(instructions.length))
     // Each listed path adds a resolved temporary directory and a file name to the page instruction.
-    const listBytes = 1024 + pages.length * (Buffer.byteLength(tmpdir()) + 64)
+    const listBytes = 1024 + pages.length * (Buffer.byteLength(realpathSync(tmpdir())) + 64)
     if (fitsInline(options, instructions + ' '.repeat(listBytes))) return { input: instructions, pages }
   }
   return { input: 'The pages listed below contain your complete task.', pages: splitPages(input) }
