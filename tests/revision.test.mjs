@@ -750,6 +750,16 @@ test('an AGY task above the inline limit is paged whole and other agents receive
   const paged = paginate({ agent: 'agy' }, task)
   assert.equal(paged.pages.join(''), task)
   assert.ok(!paged.input.includes('aaaa'))
+  const short = 'x\n'.repeat(limit)
+  const { pages } = paginate({ agent: 'agy' }, short)
+  assert.equal(pages.join(''), short)
+  assert.ok(pages.every((page) => page.split('\n').length <= 801))
+  // Instructions move into the pages when criteria leave no room for them inline.
+  const crowded = { agent: 'agy', criteria: ['c'.repeat(150000)] }
+  const review = 'i'.repeat(45000)
+  const moved = paginate(crowded, review + '\n\npatch', review)
+  assert.equal(moved.pages.join(''), review + '\n\npatch')
+  requireInline(crowded, moved.input)
   // Long instructions beside a patch must not stay inline above the limit either.
   const both = paginate({ agent: 'agy' }, task + '\n\npatch', task)
   assert.equal(both.pages.join(''), task + '\n\npatch')

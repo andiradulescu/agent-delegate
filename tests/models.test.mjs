@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -49,7 +49,7 @@ test('a Codex job shows the model and effort recorded by its own session', (t) =
   const [job] = JSON.parse(cli('list', '--json').stdout)
   assert.deepEqual(job.modelsUsed, ['native-default'])
   assert.equal(job.effortUsed, 'deep')
-  assert.match(cli('status', job.id).stdout, /^Ran native-default, effort deep/m)
+  assert.match(cli('status', job.id).stdout, /codex  read-only\nRan native-default, effort deep$/m)
 })
 
 test('a resumed Codex job never shows the model of an earlier turn', (t) => {
@@ -62,6 +62,55 @@ test('a resumed Codex job never shows the model of an earlier turn', (t) => {
   const [second] = JSON.parse(cli('list', '--json').stdout)
   worker('codex', codexWorker(`[${turn({ model: 'later' })}]`))
   assert.match(cli('send', second.id, 'again').stdout, /^Ran later, effort not reported$/m)
+})
+
+test('a resumed session without a baseline has an unknown model', async (t) => {
+  const { codexModel } = await import('../plugins/delegate/src/models.mjs')
+  const { home } = fixture(t)
+  const recorded = codexModel(home, 's1')
+  mkdirSync(join(home, 'sessions/2027/01/01'), { recursive: true })
+  const path = join(home, 'sessions/2027/01/01/rollout-x-s1.jsonl')
+  writeFileSync(path, turn({ model: 'earlier' }) + '\n')
+  assert.deepEqual((await recorded('s1')).modelsUsed, [])
+  // A truncated later record does not discard the model already read.
+  writeFileSync(path, turn({ model: 'current' }) + '\n{"turn_context"')
+  assert.deepEqual((await codexModel(home)('s1')).modelsUsed, ['current'])
+})
+
+test('a follow-up keeps the requested model of its job after the default changes', (t) => {
+  const { worker, cli } = fixture(t)
+  worker('codex', codexWorker('[]'))
+  cli('defaults', 'codex', '--model', 'one', '--effort', 'low')
+  const first = JSON.parse(cli('run', 'codex', '--json', 'hello').stdout)
+  cli('defaults', 'codex', '--model', 'two')
+  const second = JSON.parse(cli('send', first.id, '--json', 'again').stdout)
+  assert.deepEqual([second.model, second.effort], ['one', 'low'])
+})
+
+test('a large stdin task reaches AGY complete and fails when a page is skipped', (t) => {
+  const { home, worker, cli } = fixture(t)
+  const body = (skip) => `
+const dir = args[args.indexOf('--add-dir') + 1]
+const names = fs.readdirSync(dir).sort((a, b) => parseInt(a) - parseInt(b)).slice(${skip})
+fs.writeFileSync(path.join(process.env.HOME, 'received'), names.map((n) => fs.readFileSync(path.join(dir, n), 'utf8')).join(''))
+say({ event: 'init', conversation_id: 'c1', init: { model: 'native-agy' } })
+for (const n of names) say({ event: 'step_update', step_update: { state: 'DONE', tool_name: 'read_file', tool_info: { parameters: { Path: path.join(dir, n) } } } })
+say({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'c1', response: 'done' } })`
+  const task = 'start ' + 'line of text\n'.repeat(20000) + 'end'
+  worker('agy', body(0))
+  const run = (...args) => spawnSync(process.execPath, [resolve('plugins/delegate/src/cli.mjs'), ...args, '-'], {
+    cwd: home, env: { HOME: home, PATH: home }, encoding: 'utf8', input: task, timeout: 15000
+  })
+  const complete = run('run', 'agy')
+  assert.equal(complete.status, 0, complete.stdout + complete.stderr)
+  assert.match(complete.stdout, /^Ran native-agy/m)
+  assert.equal(readFileSync(join(home, 'received'), 'utf8'), task)
+  const [{ id }] = JSON.parse(cli('list', '--json').stdout)
+  worker('agy', body(1))
+  const followUp = run('send', id)
+  assert.equal(followUp.status, 1)
+  assert.match(followUp.stdout, /^Ran native-agy/m)
+  assert.match(followUp.stdout, /missed 1 of/)
 })
 
 test('a Codex job without a usable record says that the model is unknown', (t) => {

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -51,6 +52,7 @@ test('defaults are private, listed, cleared and never written by a worker', (t) 
   const { cli, run, selected, path, home } = fixture(t)
   assert.match(cli('defaults').stdout, /No saved defaults/)
   assert.equal(existsSync(join(home, '.agent-delegate/jobs.db')), false)
+  cli('list')
   cli('defaults', 'agy', '--model', 'one')
   cli('defaults', 'agy', '--review', '--model', 'two', '--effort', 'high')
   assert.equal(statSync(path).mode & 0o777, 0o600)
@@ -61,6 +63,13 @@ test('defaults are private, listed, cleared and never written by a worker', (t) 
   const rows = JSON.parse(cli('agents', '--json').stdout)
   assert.equal(rows.find((row) => row.agent === 'agy').defaults.model, 'one')
   assert.ok(!('defaults' in rows.find((row) => row.agent === 'codex')))
+  const db = new DatabaseSync(join(home, '.agent-delegate/jobs.db'))
+  const source = { cwd: home, mode: 'workspace-write', agent: 'codex' }
+  db.prepare("INSERT INTO jobs VALUES ('made',?,?,'completed',1,1,1,NULL,?,NULL)").run(
+    home, JSON.stringify(source), JSON.stringify({ revision: { head: null, fingerprint: 'x' } })
+  )
+  db.close()
+  assert.deepEqual(selected('agy', '--inspect', 'made'), ['two', 'high'])
   const saved = readFileSync(path, 'utf8')
   const refused = run('cli', ['defaults', 'agy', '--model', 'three'], '', { DELEGATE_CHILD: '1' })
   assert.match(refused.stderr, /Recursive/)
@@ -97,6 +106,15 @@ test('invalid settings are refused without changing the file and a damaged file 
     assert.match(result.stderr, /defaults\.json/)
     assert.match(cli('run', 'codex', '--model', 'named', 'task').stdout, /ENOENT/)
   }
+  writeFileSync(path, '{')
+  const rows = cli('agents', '--json')
+  assert.equal(rows.status, 0)
+  assert.match(JSON.parse(rows.stdout)[0].defaultsError, /defaults\.json/)
+  writeFileSync(path, '{"codex":null}')
+  assert.match(cli('defaults').stdout, /codex  invalid settings/)
+  assert.equal(cli('defaults', 'codex', '--review', '--clear').status, 0)
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {})
+  writeFileSync(path, '{"codex":"x"}')
   // One agent's damaged entry neither blocks another agent nor its own removal.
   assert.match(cli('run', 'claude', 'task').stdout, /ENOENT/)
   assert.equal(cli('defaults', 'codex', '--clear').status, 0)

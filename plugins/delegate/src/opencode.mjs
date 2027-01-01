@@ -97,9 +97,9 @@ export async function withOpenCode({ mode, cwd, session }, env, signal, launch) 
     const state = await launch()
     try {
       const { data } = await query(['api', 'session.get', '--param', 'sessionID=' + state.session], modelQueryMs)
-      if (data?.model?.id) {
+      if (data?.model?.id && data.model.providerID) {
         state.modelsUsed = [data.model.providerID + '/' + data.model.id]
-        state.effortUsed = data.model.variant
+        state.effortUsed = data.model.variant ?? undefined
       }
     } catch {
       // The answer is complete. Without this record the model stays unknown.

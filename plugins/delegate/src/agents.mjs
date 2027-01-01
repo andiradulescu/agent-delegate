@@ -160,7 +160,7 @@ export function consume(state, e) {
   }
   if (e.type === 'result') {
     state.session = e.session_id || state.session
-    if (e.modelUsage) state.modelsUsed = Object.keys(e.modelUsage)
+    if (Object.keys(e.modelUsage ?? {}).length) state.modelsUsed = Object.keys(e.modelUsage)
     state.result = e.result
     if (e.is_error || e.subtype !== 'success') {
       const sandbox =

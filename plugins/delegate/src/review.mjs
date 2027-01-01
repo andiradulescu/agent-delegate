@@ -13,10 +13,14 @@ const run = promisify(execFile)
 const agyInlineBytes = 191583
 // AGY reports this byte limit in partial read_file results.
 const agyReadBytes = 46080
+// AGY 1.6.7 returned only the first 800 lines of a longer file in a live task, without an error.
+const agyReadLines = 800
+// Room for the paths of several hundred pages beside inline instructions.
+const pageListBytes = 46080
 
 function decode(data, source) {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(data)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
   } catch (error) {
     throw Error(source + ' contains non-UTF-8 data', { cause: error })
   }
@@ -183,10 +187,10 @@ export function requireInline(options, input) {
     throw Error('AGY would cut this task at ' + agyInlineBytes + ' bytes. Send less text or fewer criteria.')
 }
 
-// Instructions are the leading part of the input. They stay inline unless they fill a page themselves.
+// Instructions are the leading part of the input. They stay inline when criteria and the page list fit beside them.
 export function paginate(options, input, instructions) {
   if (fitsInline(options, input)) return { input }
-  const inline = instructions !== undefined && Buffer.byteLength(instructions) <= agyReadBytes
+  const inline = instructions !== undefined && fitsInline(options, instructions + ' '.repeat(pageListBytes))
   return inline
     ? { input: instructions, pages: splitPages(input.slice(instructions.length)) }
     : { input: 'The pages listed below contain your complete task.', pages: splitPages(input) }
@@ -198,6 +202,8 @@ function splitPages(text) {
   let start = 0
   while (start < bytes.length) {
     let end = Math.min(start + agyReadBytes, bytes.length)
+    for (let at = start, lines = 0; at < end; at++)
+      if (bytes[at] === 0x0a && ++lines === agyReadLines) end = at + 1
     // Keep each UTF-8 code point in one file.
     while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--
     pages.push(bytes.toString('utf8', start, end))

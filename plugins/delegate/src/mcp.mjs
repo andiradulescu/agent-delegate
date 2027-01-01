@@ -42,7 +42,7 @@ function tool(name, description, properties = {}, required = []) {
   })
 }
 
-tool('list_agents', 'Check installed CLIs, versions and read-only tool access before assigning work.')
+tool('list_agents', 'Check installed CLIs, versions, saved defaults and read-only tool access before assigning work.')
 tool(
   'spawn_agent',
   'Start a background worker. Default read-only. Only Codex has a shell in read-only mode. For one review across repositories, attach all requested diffs in one call. Only use write modes with explicit user authorization.',
@@ -78,7 +78,7 @@ tool(
         'Opt in to live steering for a fresh read-only Codex job. Requires separate Codex login in ~/.agent-delegate/codex.'
     },
     model: { ...string, description: "Native model ID. OpenCode uses provider/model or provider/model#variant." },
-    effort: { ...string, description: "Native effort. For OpenCode, selects a variant on an explicit model." },
+    effort: { ...string, description: "Native effort. For OpenCode, selects a variant of the named or saved model." },
     team: string,
     role: string,
     criteria: {

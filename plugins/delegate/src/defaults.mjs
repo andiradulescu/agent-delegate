@@ -63,9 +63,11 @@ export function saveDefault(agent, { model, effort, review, clear }) {
   if (clear ? model !== undefined || effort !== undefined : model === undefined && effort === undefined)
     throw Error('Pass either --model, --effort or --clear')
   const saved = savedDefaults()
-  const entry = saved[agent] ?? {}
+  // Saving or clearing repairs a damaged entry.
+  const entry = isObject(saved[agent]) ? saved[agent] : {}
   if (clear) {
-    if (review) delete entry.review
+    const { review: removed, ...general } = entry
+    if (review && Object.keys(general).length) saved[agent] = general
     else delete saved[agent]
   } else {
     const general = review ? entry : { model, effort }
@@ -85,7 +87,7 @@ export function describeDefaults(saved) {
   const line = (label, { model, effort }) =>
     [label, model && 'model ' + model, effort && 'effort ' + effort].filter(Boolean).join('  ')
   return Object.entries(saved)
-    .flatMap(([agent, entry]) => [
+    .flatMap(([agent, entry]) => !isObject(entry) ? [agent + '  invalid settings'] : [
       (entry.model || entry.effort) && line(agent, entry),
       entry.review && line(agent + ' reviews', entry.review)
     ])

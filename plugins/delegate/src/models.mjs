@@ -14,12 +14,12 @@ function rolloutPath(home, session) {
 // Measure a resumed session before launch so that earlier turns are never read as this one.
 // The format belongs to Codex. Any failure here leaves the model unknown and the answer valid.
 export function codexModel(home, resumed) {
-  let start = 0
+  let start = resumed ? undefined : 0
   try {
     const path = resumed && rolloutPath(home, resumed)
     if (path) start = statSync(path).size
   } catch {
-    start = undefined
+    // Without a baseline an earlier turn could be mistaken for this one.
   }
   return async (session) => {
     const modelsUsed = []
@@ -35,7 +35,7 @@ export function codexModel(home, resumed) {
         effortUsed = typeof payload.effort === 'string' ? payload.effort : undefined
       }
     } catch {
-      return { modelsUsed: [] }
+      // Keep what was read before a truncated or unreadable record.
     }
     return { modelsUsed, effortUsed }
   }

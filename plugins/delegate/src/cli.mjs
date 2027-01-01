@@ -51,7 +51,7 @@ the task from stdin. Add --json for structured output.
   git diff | delegate run codex -
   delegate run agy "Explain the caching policy in README.md"`
 
-function display(job) {
+function display(job, detail) {
   const label = [job.team, job.role].filter(Boolean).join('/')
   const title = [
     job.id,
@@ -60,7 +60,8 @@ function display(job) {
     job.model,
     label,
     job.event,
-    job.needsAnswer && 'needs answer'
+    job.needsAnswer && 'needs answer',
+    detail
   ]
     .filter(Boolean)
     .join('  ')
@@ -335,7 +336,7 @@ async function main() {
       output = jobs.status(id)
       if (!values.json)
         return console.log(
-          display(output) + '  ' + output.mode + (output.latest ? '\n' + formatEvent(output.latest) : '')
+          display(output, output.mode) + (output.latest ? '\n' + formatEvent(output.latest) : '')
         )
       break
     case 'logs':
@@ -424,7 +425,7 @@ async function main() {
   if (action === 'wait' && output.some((job) => job.status !== 'completed' || unsuccessful(job)))
     process.exitCode = 1
   if (values.json) console.log(JSON.stringify(output, null, 2))
-  else if (Array.isArray(output)) console.log(output.map(display).join('\n') || 'No jobs in this project.')
+  else if (Array.isArray(output)) console.log(output.map((job) => display(job)).join('\n') || 'No jobs in this project.')
   else console.log(display(output))
 }
 

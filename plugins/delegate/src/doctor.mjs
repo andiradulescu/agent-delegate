@@ -22,10 +22,17 @@ function installation(agent) {
 }
 
 export function catalog() {
-  const saved = savedDefaults()
+  let saved = {},
+    defaultsError
+  try {
+    saved = savedDefaults()
+  } catch (error) {
+    defaultsError = error.message
+  }
   return agents.map((agent) => ({
     ...installation(agent),
     defaults: saved[agent],
+    defaultsError,
     readOnly: {
       read: true,
       search: true,
