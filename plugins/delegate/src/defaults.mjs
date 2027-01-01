@@ -71,7 +71,7 @@ export function saveDefault(agent, { model, effort, review, clear }) {
     else delete saved[agent]
   } else {
     const general = review ? entry : { model, effort }
-    const override = review ? { model, effort } : entry.review
+    const override = review ? { model, effort } : isObject(entry.review) ? entry.review : undefined
     validate(agent, general)
     if (override) validate(agent, choose([override, general]))
     saved[agent] = { ...general, review: override }
@@ -86,10 +86,11 @@ export function saveDefault(agent, { model, effort, review, clear }) {
 export function describeDefaults(saved) {
   const line = (label, { model, effort }) =>
     [label, model && 'model ' + model, effort && 'effort ' + effort].filter(Boolean).join('  ')
+  const describe = (label, entry) => (isObject(entry) ? (entry.model || entry.effort) && line(label, entry) : label + '  invalid settings')
   return Object.entries(saved)
-    .flatMap(([agent, entry]) => !isObject(entry) ? [agent + '  invalid settings'] : [
-      (entry.model || entry.effort) && line(agent, entry),
-      entry.review && line(agent + ' reviews', entry.review)
+    .flatMap(([agent, entry]) => [
+      describe(agent, entry),
+      entry?.review !== undefined && describe(agent + ' reviews', entry.review)
     ])
     .filter(Boolean)
     .join('\n')

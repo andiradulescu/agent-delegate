@@ -114,6 +114,10 @@ test('invalid settings are refused without changing the file and a damaged file 
   assert.match(cli('defaults').stdout, /codex  invalid settings/)
   assert.equal(cli('defaults', 'codex', '--review', '--clear').status, 0)
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {})
+  writeFileSync(path, '{"codex":{"review":false}}')
+  assert.match(cli('defaults').stdout, /codex reviews  invalid settings/)
+  cli('defaults', 'codex', '--model', 'good')
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { codex: { model: 'good' } })
   writeFileSync(path, '{"codex":"x"}')
   // One agent's damaged entry neither blocks another agent nor its own removal.
   assert.match(cli('run', 'claude', 'task').stdout, /ENOENT/)

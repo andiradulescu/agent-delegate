@@ -15,8 +15,6 @@ const agyInlineBytes = 191583
 const agyReadBytes = 46080
 // AGY 1.6.7 returned only the first 800 lines of a longer file in a live task, without an error.
 const agyReadLines = 800
-// Room for the paths of several hundred pages beside inline instructions.
-const pageListBytes = 46080
 
 function decode(data, source) {
   try {
@@ -190,10 +188,13 @@ export function requireInline(options, input) {
 // Instructions are the leading part of the input. They stay inline when criteria and the page list fit beside them.
 export function paginate(options, input, instructions) {
   if (fitsInline(options, input)) return { input }
-  const inline = instructions !== undefined && fitsInline(options, instructions + ' '.repeat(pageListBytes))
-  return inline
-    ? { input: instructions, pages: splitPages(input.slice(instructions.length)) }
-    : { input: 'The pages listed below contain your complete task.', pages: splitPages(input) }
+  if (instructions !== undefined) {
+    const pages = splitPages(input.slice(instructions.length))
+    // Each listed path adds a resolved temporary directory and a file name to the page instruction.
+    const listBytes = 1024 + pages.length * (Buffer.byteLength(tmpdir()) + 64)
+    if (fitsInline(options, instructions + ' '.repeat(listBytes))) return { input: instructions, pages }
+  }
+  return { input: 'The pages listed below contain your complete task.', pages: splitPages(input) }
 }
 
 function splitPages(text) {
