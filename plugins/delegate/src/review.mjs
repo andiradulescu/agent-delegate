@@ -143,7 +143,7 @@ export function paginate(options, input, instructions) {
   if (fitsInline(options, input)) return { input }
   const inline = instructions !== undefined && Buffer.byteLength(instructions) <= agyReadBytes
   return inline
-    ? { input: instructions, pages: splitPages(input.slice(instructions.length).trimStart()) }
+    ? { input: instructions, pages: splitPages(input.slice(instructions.length)) }
     : { input: 'The pages listed below contain your complete task.', pages: splitPages(input) }
 }
 
@@ -171,7 +171,7 @@ export async function withPages(pages, runWorker) {
       unread.add(path)
     }
     const instruction =
-      'Read every page with read_file using Path only, without line or byte limits. ' +
+      'Read every page with read_file using Path only, without line or byte limits. Do not read or search them with commands. ' +
       'The pages form one continuous text in numeric order. Read these files before answering:\n' +
       [...unread].join('\n')
     const answer = await runWorker(dir, instruction, (step) => {
