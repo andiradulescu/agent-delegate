@@ -55,7 +55,9 @@ If your shell can't find a newly installed CLI, open a fresh terminal and try it
 
 ## Do I need to choose a model?
 
-**No.** Name the agent and it will use its CLI default. If cost or reasoning effort matters, give the exact model ID or alias that CLI accepts. This choice applies to the agent you call. It leaves your current chat's model alone.
+**No.** Name the agent and it will use your saved default, or its CLI default if you saved none. Every finished job shows the model that ran. If cost or reasoning effort matters, give the exact model ID or alias that CLI accepts. This choice applies to the agent you call. It leaves your current chat's model alone.
+
+To save a default, and optionally a different one for reviews, run `delegate defaults codex --model ID` or `delegate defaults codex --review --model ID`. See [saved defaults](REFERENCE.md#saved-defaults).
 
 > Use Delegate to ask Claude with the `haiku` model for a quick review of the error messages in this diff. Return the three most confusing ones and suggest replacements.
 

@@ -1,6 +1,7 @@
 import { environment } from './environment.mjs'
 import { spawnSync } from 'node:child_process'
 import { agents, invocation, launchMessage } from './agents.mjs'
+import { savedDefaults } from './defaults.mjs'
 
 // Bound local CLI diagnostics even if a credential helper cannot respond.
 const timeout = 5000
@@ -21,8 +22,10 @@ function installation(agent) {
 }
 
 export function catalog() {
+  const saved = savedDefaults()
   return agents.map((agent) => ({
     ...installation(agent),
+    defaults: saved[agent],
     readOnly: {
       read: true,
       search: true,

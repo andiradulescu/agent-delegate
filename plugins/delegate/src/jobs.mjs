@@ -2,6 +2,7 @@ import { environment } from './environment.mjs'
 import { removeOrphanSocket, sendCorrection } from './steering.mjs'
 import { teamBudget, enforceBudget } from './budget.mjs'
 import { assessment } from './criteria.mjs'
+import { selectModel } from './defaults.mjs'
 import { checkDiffs, paginate, requireInline, reviewTask, validateDiffs, withPages } from './review.mjs'
 import {
   baseline,
@@ -379,6 +380,9 @@ export async function start(
     ;({ agent, mode, model, effort, cwd, session, team, role, inspect, criteria } = prior)
     steeringSession = prior.steerable || prior.steeringSession
     if (queue) session = undefined
+  } else {
+    const review = Boolean(diffs || inspect || role === 'reviewer')
+    ;({ model, effort } = selectModel({ agent, model, effort, review }))
   }
   if (inspect) {
     const source = lookup(inspect, root)

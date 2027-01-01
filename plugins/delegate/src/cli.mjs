@@ -10,6 +10,8 @@ const help = `Agent Delegate · local coding agents
   delegate doctor [agent]                 Check installation, login and worker flags
   delegate steering-login [status]       Sign in to Codex for live corrections or check login
   delegate agents                         Check installed CLIs and read-only tools
+  delegate defaults [agent]               Show or save the default model and effort
+    [--review] [--model ID] [--effort LEVEL] | [--review] --clear
   delegate run <agent> <task>             Run claude, codex, agy or opencode
   delegate list [--team NAME]             Show jobs in this project
   delegate handoff <team>                 Recover current turns and parent notes
@@ -29,7 +31,7 @@ const help = `Agent Delegate · local coding agents
 
 Run options
   --steerable      Enable live corrections for a fresh read-only Codex job
-  --model ID       Native model or alias (omit for the worker default)
+  --model ID       Native model or alias (omit for the saved or worker default)
   --effort LEVEL   Native effort or OpenCode model variant
   --mode MODE      read-only (default), workspace-write or worktree
   --criterion TEXT Acceptance criterion, repeat for each check
@@ -144,6 +146,8 @@ async function main() {
       file: { type: 'string', multiple: true },
       ...Object.fromEntries([...strings, ...entries].map((k) => [k, { type: 'string' }])),
       steerable: { type: 'boolean' },
+      review: { type: 'boolean' },
+      clear: { type: 'boolean' },
       'request-id': { type: 'string' },
       queue: { type: 'boolean' },
       durable: { type: 'boolean' },
@@ -177,6 +181,7 @@ async function main() {
   const flags = {
     agents: [],
     doctor: [],
+    defaults: ['model', 'effort', 'review', 'clear'],
     list: ['team'],
     handoff: entries,
     status: [],
@@ -196,6 +201,18 @@ async function main() {
   for (const [key, value] of Object.entries(values)) {
     if (key !== 'json' && !flags[action].includes(key)) throw Error('Unexpected --' + key + ' for ' + action)
     if (typeof value === 'string' && !value.trim()) throw Error('Empty --' + key)
+  }
+  if (action === 'defaults') {
+    if (rest.length) throw Error('Expected one agent')
+    const { agents } = await import('./agents.mjs')
+    const { describeDefaults, saveDefault, savedDefaults } = await import('./defaults.mjs')
+    const { json, ...settings } = values
+    const change = Object.keys(settings).length > 0
+    if ((change || id !== undefined) && !agents.includes(id)) throw Error('Expected claude, agy, codex or opencode')
+    const saved = change ? saveDefault(id, settings) : savedDefaults()
+    const shown = id === undefined ? saved : id in saved ? { [id]: saved[id] } : {}
+    console.log(json ? JSON.stringify(shown, null, 2) : describeDefaults(shown) || 'No saved defaults.')
+    return
   }
   if (action === 'agents' || action === 'doctor') {
     if (action === 'agents' && id !== undefined) throw Error('Unexpected argument for agents')
@@ -386,6 +403,8 @@ async function main() {
         const [result] = await jobs.wait([job.id], job.timeout + 10)
         output = result
         if (result.status !== 'completed' || unsuccessful(result)) process.exitCode = 1
+        if (action === 'run' && !values.json && !job.model)
+          console.error('No model was named or saved. Save one with delegate defaults ' + id + ' --model ID')
       } finally {
         process.off('SIGINT', stop)
       }

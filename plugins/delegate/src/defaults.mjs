@@ -1,0 +1,87 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { agents, invocation } from './agents.mjs'
+
+const home = join(homedir(), '.agent-delegate')
+const path = join(home, 'defaults.json')
+
+function validate(agent, { model, effort }) {
+  if (agent === 'opencode' && model?.includes?.('#')) throw Error('Save the OpenCode variant with --effort')
+  invocation({ agent, model, effort }, 'check')
+}
+
+export function savedDefaults() {
+  let data
+  try {
+    data = readFileSync(path, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return {}
+    throw error
+  }
+  try {
+    const saved = JSON.parse(data)
+    const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value)
+    if (!isObject(saved)) throw Error('Expected an object')
+    for (const [agent, entry] of Object.entries(saved)) {
+      if (!isObject(entry) || (entry.review !== undefined && !isObject(entry.review)))
+        throw Error('Expected settings for ' + agent)
+      validate(agent, entry)
+      validate(agent, choose([entry.review ?? {}, entry]))
+    }
+    return saved
+  } catch (error) {
+    throw Error('Cannot use ' + path + '. ' + error.message, { cause: error })
+  }
+}
+
+// An effort belongs to the model of its own level or to one chosen further down, never to a model named above it.
+function choose(levels) {
+  const end = levels.findIndex((level) => level.model !== undefined)
+  const applicable = end < 0 ? levels : levels.slice(0, end + 1)
+  return {
+    model: levels[end]?.model,
+    effort: applicable.find((level) => level.effort !== undefined)?.effort
+  }
+}
+
+export function selectModel({ agent, model, effort, review }) {
+  const saved = savedDefaults()[agent] ?? {}
+  return choose([{ model, effort }, ...(review && saved.review ? [saved.review] : []), saved])
+}
+
+export function saveDefault(agent, { model, effort, review, clear }) {
+  if (process.env.DELEGATE_CHILD) throw Error('Recursive delegation refused')
+  if (!agents.includes(agent)) throw Error('Expected claude, agy, codex or opencode')
+  if (clear ? model !== undefined || effort !== undefined : model === undefined && effort === undefined)
+    throw Error('Pass either --model, --effort or --clear')
+  const saved = savedDefaults()
+  const entry = saved[agent] ?? {}
+  if (clear) {
+    if (review) delete entry.review
+    else delete saved[agent]
+  } else {
+    const general = review ? entry : { model, effort }
+    const override = review ? { model, effort } : entry.review
+    validate(agent, general)
+    if (override) validate(agent, choose([override, general]))
+    saved[agent] = { ...general, review: override }
+  }
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const draft = path + '.' + process.pid
+  writeFileSync(draft, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 })
+  renameSync(draft, path)
+  return savedDefaults()
+}
+
+export function describeDefaults(saved) {
+  const line = (label, { model, effort }) =>
+    [label, model && 'model ' + model, effort && 'effort ' + effort].filter(Boolean).join('  ')
+  return Object.entries(saved)
+    .flatMap(([agent, entry]) => [
+      (entry.model || entry.effort) && line(agent, entry),
+      entry.review && line(agent + ' reviews', entry.review)
+    ])
+    .filter(Boolean)
+    .join('\n')
+}
